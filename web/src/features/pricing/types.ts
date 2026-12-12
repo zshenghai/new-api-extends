@@ -81,6 +81,8 @@ export type PricingModel = {
   supported_endpoint_types?: string[]
   key?: string
   group_ratio?: Record<string, number>
+  personal_ratio?: number
+  sale_unconfigured?: boolean
   /** Billing mode (e.g. "tiered_expr") used to flag dynamic pricing */
   billing_mode?: string
   /** Raw expression describing dynamic / tiered billing */
@@ -136,6 +138,13 @@ export type PricingData = {
   supported_endpoint: Record<string, string>
   auto_groups: string[]
   model_order?: ModelOrder
+  personal_quote?: {
+    user_id: number
+    at: number
+    next_boundary?: number
+    ratios: Record<string, number>
+    unconfigured: string[]
+  }
 }
 
 export type TokenUnit = 'M' | 'K'

@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ErrorState } from '@/components/error-state'
 import { PublicLayout } from '@/components/layout'
 import { PageTransition } from '@/components/page-transition'
 
@@ -32,6 +33,7 @@ import {
   ModelCardGrid,
   ModelDetailsDrawer,
 } from './components'
+import { QuoteTime } from './components/personal-quote'
 import { EXCLUDED_GROUPS, VIEW_MODES } from './constants'
 import { useFilters } from './hooks/use-filters'
 import { usePricingData } from './hooks/use-pricing-data'
@@ -53,7 +55,10 @@ export function Pricing() {
     isLoading,
     priceRate,
     usdExchangeRate,
-  } = usePricingData()
+    quotedAt,
+    error,
+    refetch,
+  } = usePricingData(true, true)
 
   const {
     searchInput,
@@ -84,9 +89,13 @@ export function Pricing() {
     clearSearch,
   } = useFilters(models || [], modelOrder)
 
-  const handleModelClick = useCallback((modelName: string) => {
-    setSelectedModelName(modelName)
-  }, [])
+  const handleModelClick = useCallback(
+    (modelName: string) => {
+      setSelectedModelName(modelName)
+      if (quotedAt) void refetch()
+    },
+    [quotedAt, refetch]
+  )
 
   const selectedModel = useMemo(
     () =>
@@ -203,6 +212,13 @@ export function Pricing() {
             />
           </header>
 
+          <QuoteTime at={quotedAt} />
+          {error && (
+            <ErrorState
+              description={t('Sales pricing is temporarily unavailable')}
+              onRetry={() => void refetch()}
+            />
+          )}
           <div className='grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]'>
             <PricingSidebar
               quotaTypeFilter={quotaTypeFilter}
@@ -217,7 +233,7 @@ export function Pricing() {
               onTagChange={setTagFilter}
               vendors={vendors || []}
               groups={availableGroups}
-              groupRatios={groupRatio}
+              groupRatios={quotedAt === undefined ? groupRatio : undefined}
               tags={availableTags}
               models={models || []}
               hasActiveFilters={hasActiveFilters}
@@ -249,7 +265,7 @@ export function Pricing() {
                 onTagChange={setTagFilter}
                 vendors={vendors || []}
                 groups={availableGroups}
-                groupRatios={groupRatio}
+                groupRatios={quotedAt === undefined ? groupRatio : undefined}
                 tags={availableTags}
                 models={models || []}
                 hasActiveFilters={hasActiveFilters}

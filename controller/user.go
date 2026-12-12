@@ -283,6 +283,15 @@ func Register(c *gin.Context) {
 	if common.EmailVerificationEnabled {
 		cleanUser.Email = user.Email
 	}
+	generateDefaultToken := constant.GenerateDefaultToken
+	fixedDefaultRoute := false
+	if generateDefaultToken {
+		fixedDefaultRoute, err = model.SalePricingEnabled(c.Request.Context())
+		if err != nil {
+			salePricingError(c, err)
+			return
+		}
+	}
 	if err := cleanUser.Insert(inviterId); err != nil {
 		if errors.Is(err, model.ErrEmailAlreadyTaken) {
 			common.ApiErrorT(c, "Email address is already in use")
@@ -299,7 +308,7 @@ func Register(c *gin.Context) {
 		return
 	}
 	// 生成默认令牌
-	if constant.GenerateDefaultToken {
+	if generateDefaultToken {
 		key, err := common.GenerateKey()
 		if err != nil {
 			common.ApiErrorT(c, "Failed to generate default token")
@@ -319,7 +328,9 @@ func Register(c *gin.Context) {
 			ModelLimitsEnabled: false,
 		}
 		token.AllowUserQuotaQuery = true
-		if setting.DefaultUseAutoGroup {
+		if fixedDefaultRoute {
+			token.Group = model.SaleDefaultRoute
+		} else if setting.DefaultUseAutoGroup {
 			token.Group = "auto"
 		}
 		if err := token.Insert(); err != nil {

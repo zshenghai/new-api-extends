@@ -99,6 +99,7 @@ export interface ApiKeyFormData {
 }
 
 export interface TokenAutoGroupsConfig {
+  fixed_default_route?: boolean
   groups: string[]
   max_count: number
 }

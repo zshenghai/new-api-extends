@@ -49,12 +49,16 @@ const originalGet = apiClient.get
 const originalPost = apiClient.post
 let renderedDrawer: RenderedDrawer | null = null
 
-function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
-  apiClient.get = async (url) => {
+function installApiFixtures(
+  createdPayloads: Array<Record<string, unknown>>,
+  fixedRoute = false
+) {
+  apiClient.get = async (url, config) => {
     switch (url) {
       case '/api/status':
         return { data: { data: { default_use_auto_group: true } } }
       case '/api/user/models':
+        if (fixedRoute) expect(config).toEqual({ params: { group: 'default' } })
         return { data: { success: true, data: [] } }
       case '/api/user/self/groups':
         return {
@@ -71,7 +75,11 @@ function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
         return {
           data: {
             success: true,
-            data: { groups: ['vip', 'default'], max_count: 3 },
+            data: {
+              groups: ['vip', 'default'],
+              max_count: 3,
+              fixed_default_route: fixedRoute,
+            },
           },
         }
       default:
@@ -86,7 +94,7 @@ function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
   }
 }
 
-async function renderCreateDrawer(): Promise<void> {
+async function renderCreateDrawer(fixedRoute = false): Promise<void> {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -117,7 +125,11 @@ async function renderCreateDrawer(): Promise<void> {
     ['token-auto-groups'],
     {
       success: true,
-      data: { groups: ['vip', 'default'], max_count: 3 },
+      data: {
+        groups: ['vip', 'default'],
+        max_count: 3,
+        fixed_default_route: fixedRoute,
+      },
     },
     { updatedAt: freshAt }
   )
@@ -206,6 +218,25 @@ afterEach(() => {
 })
 
 describe('API keys mutate drawer Auto group integration', () => {
+  test('uses the default route for each new key while sales pricing is enabled', async () => {
+    const createdPayloads: Array<Record<string, unknown>> = []
+    installApiFixtures(createdPayloads, true)
+    await renderCreateDrawer(true)
+    expect(screen.queryByText('Auto group order')).not.toBeInTheDocument()
+    expect(screen.queryByText('Cross-group retry')).not.toBeInTheDocument()
+    changeInput(getControlByLabel('Name'), 'default-batch')
+    changeInput(getControlByLabel('Quantity'), '2')
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(createdPayloads).toHaveLength(2))
+    for (const payload of createdPayloads) {
+      expect(payload).toMatchObject({
+        group: 'default',
+        cross_group_retry: false,
+        auto_groups: [],
+      })
+    }
+  })
+
   test('inherits the root Auto order and sends an empty override for every batch-created key', async () => {
     const createdPayloads: Array<Record<string, unknown>> = []
     installApiFixtures(createdPayloads)

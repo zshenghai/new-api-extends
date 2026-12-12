@@ -118,14 +118,6 @@ export function ApiKeysMutateDrawer({
   )
   const defaultUseAutoGroup = status?.default_use_auto_group === true
 
-  // Fetch models
-  const { data: modelsData } = useQuery({
-    queryKey: ['user-models'],
-    queryFn: async () => requireServerSuccess(await getUserModels()),
-    enabled: open,
-    staleTime: 0,
-  })
-
   // Fetch groups
   const {
     data: groupsData,
@@ -161,6 +153,14 @@ export function ApiKeysMutateDrawer({
     staleTime: 0,
   })
 
+  const fixedRoute = autoGroupsData?.data?.fixed_default_route === true
+  const modelGroup = fixedRoute && !isUpdate ? 'default' : undefined
+  const { data: modelsData } = useQuery({
+    queryKey: modelGroup ? ['user-models', modelGroup] : ['user-models'],
+    queryFn: async () => requireServerSuccess(await getUserModels(modelGroup)),
+    enabled: open && autoGroupsFetched,
+    staleTime: 0,
+  })
   const models = modelsData?.data || []
   const groups = useMemo<ApiKeyGroupOption[]>(
     () =>
@@ -218,6 +218,7 @@ export function ApiKeysMutateDrawer({
       !groupsFetched ||
       groupsFetching ||
       !autoGroupsFetched ||
+      !autoGroupsData?.success ||
       autoGroupsFetching
     ) {
       return
@@ -256,6 +257,7 @@ export function ApiKeysMutateDrawer({
     groupsFetching,
     autoGroupsFetched,
     autoGroupsFetching,
+    autoGroupsData?.success,
     apiKeyData,
     apiKeyFetched,
     apiKeyFetching,
@@ -271,7 +273,7 @@ export function ApiKeysMutateDrawer({
 
   // Correct group after groups load: if the form value is not in available groups, fall back
   useEffect(() => {
-    if (groups.length === 0) return
+    if (fixedRoute || groups.length === 0) return
     const currentGroup = selectedGroup
     if (currentGroup && !groups.some((g) => g.value === currentGroup)) {
       const fallback =
@@ -285,7 +287,7 @@ export function ApiKeysMutateDrawer({
         form.setValue('cross_group_retry', false)
       }
     }
-  }, [groups, form, selectedGroup])
+  }, [fixedRoute, groups, form, selectedGroup])
 
   const onSubmit = async (data: ApiKeyFormValues) => {
     setIsSubmitting(true)
@@ -312,6 +314,11 @@ export function ApiKeysMutateDrawer({
         for (let i = 0; i < count; i++) {
           const result = await createApiKey({
             ...basePayload,
+            ...(fixedRoute && {
+              group: 'default',
+              auto_groups: [],
+              cross_group_retry: false,
+            }),
             name:
               i === 0 && data.name
                 ? data.name
@@ -414,37 +421,51 @@ export function ApiKeysMutateDrawer({
                 )}
               />
 
-              <FormField
-                control={form.control}
-                name='group'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Group')}</FormLabel>
-                    <FormControl>
-                      <ApiKeyGroupCombobox
-                        options={groups}
-                        value={field.value}
-                        onValueChange={(group) => {
-                          field.onChange(group)
-                          if (group === 'auto') {
-                            form.setValue('cross_group_retry', true, {
+              {fixedRoute && isUpdate && apiKeyData?.data && (
+                <p className='text-muted-foreground text-sm'>
+                  {t('Existing route')}:{' '}
+                  {apiKeyData.data.group || t('Inherit user group')}
+                  {apiKeyData.data.auto_groups?.length
+                    ? ` · ${apiKeyData.data.auto_groups.join(' → ')}`
+                    : ''}
+                  {apiKeyData.data.cross_group_retry
+                    ? ` · ${t('Cross-group retry')}`
+                    : ''}
+                </p>
+              )}
+              {!fixedRoute && (
+                <FormField
+                  control={form.control}
+                  name='group'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Group')}</FormLabel>
+                      <FormControl>
+                        <ApiKeyGroupCombobox
+                          options={groups}
+                          value={field.value}
+                          onValueChange={(group) => {
+                            field.onChange(group)
+                            if (group === 'auto') {
+                              form.setValue('cross_group_retry', true, {
+                                shouldDirty: true,
+                              })
+                              return
+                            }
+                            form.setValue('cross_group_retry', false, {
                               shouldDirty: true,
                             })
-                            return
-                          }
-                          form.setValue('cross_group_retry', false, {
-                            shouldDirty: true,
-                          })
-                        }}
-                        placeholder={t('Select a group')}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+                          }}
+                          placeholder={t('Select a group')}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
 
-              {selectedGroup === 'auto' && (
+              {!fixedRoute && selectedGroup === 'auto' && (
                 <FormField
                   control={form.control}
                   name='auto_groups'
@@ -485,7 +506,7 @@ export function ApiKeysMutateDrawer({
                 />
               )}
 
-              {selectedGroup === 'auto' && (
+              {!fixedRoute && selectedGroup === 'auto' && (
                 <FormField
                   control={form.control}
                   name='cross_group_retry'

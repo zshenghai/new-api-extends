@@ -35,6 +35,7 @@ import { withBasePricing } from '../lib/plugin-pricing'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import { taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, TokenUnit } from '../types'
+import { PersonalRatio } from './personal-quote'
 
 export type ModelPriceCellOptions = {
   tokenUnit?: TokenUnit
@@ -97,6 +98,9 @@ export function ModelPriceCell(props: {
     unit: tokenUnitLabel,
   })
 
+  if (model.sale_unconfigured) {
+    return <span className='text-muted-foreground'>{t('Unset price')}</span>
+  }
   if (dynamic) {
     if (dynamic.isSpecialExpression) {
       return (
@@ -104,6 +108,7 @@ export function ModelPriceCell(props: {
           <span className='text-muted-foreground block truncate text-sm'>
             {t('Special billing expression')}
           </span>
+          <PersonalRatio ratio={model.personal_ratio} />
           {providerCaption && (
             <span className='text-muted-foreground block text-xs'>
               {[providerCaption, unconfiguredCaption]
@@ -262,6 +267,7 @@ export function ModelPriceCell(props: {
       >
         {caption}
       </span>
+      <PersonalRatio ratio={model.personal_ratio} />
     </span>
   )
 }

@@ -64,6 +64,7 @@ import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import { ModelPricingPanel } from '@/features/model-pricing/model-pricing-panel'
+import { SaleDiscountPanel } from '@/features/sale-discounts/sale-discount-panel'
 import {
   requireServerSuccess,
   createServerError,
@@ -265,7 +266,7 @@ export function ModelMutateDrawer(props: {
             }}
             className='shrink-0 px-4'
           >
-            <TabsList className='grid w-full grid-cols-3 group-data-horizontal/tabs:h-auto'>
+            <TabsList className='grid w-full grid-cols-2 group-data-horizontal/tabs:h-auto sm:grid-cols-4'>
               <TabsTrigger
                 value='metadata'
                 className='h-auto min-w-0 whitespace-normal'
@@ -278,6 +279,13 @@ export function ModelMutateDrawer(props: {
                 className='h-auto min-w-0 whitespace-normal'
               >
                 {t('Pricing')}
+              </TabsTrigger>
+              <TabsTrigger
+                value='sales'
+                disabled={!hasModelName}
+                className='h-auto min-w-0 whitespace-normal'
+              >
+                {t('Sales discount')}
               </TabsTrigger>
               <TabsTrigger
                 value='connections'
@@ -671,6 +679,15 @@ export function ModelMutateDrawer(props: {
                 />
               )}
             </div>
+          )}
+          {props.open && section === 'sales' && savedModel && (
+            <SaleDiscountPanel
+              key={savedModel.model_name}
+              modelName={
+                savedModel.name_rule === 0 ? savedModel.model_name : undefined
+              }
+              modelOptions={savedModel.matched_models}
+            />
           )}
           {props.open && section === 'connections' && savedModel && (
             <ModelConnections model={savedModel} />

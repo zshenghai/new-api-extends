@@ -65,7 +65,7 @@ export function calculateTokenPrice(
   type: PriceType,
   ratio: number
 ): number {
-  const base = model.model_ratio * 2 * ratio
+  const base = model.model_ratio * 2 * (model.personal_ratio ?? ratio)
 
   switch (type) {
     case 'input':
@@ -225,7 +225,7 @@ export function formatFixedPrice(
   }
 
   const ratio = getConfiguredGroupRatio(groupRatio, group)
-  let priceInUSD = (model.model_price || 0) * ratio
+  let priceInUSD = (model.model_price || 0) * (model.personal_ratio ?? ratio)
 
   priceInUSD = applyRechargeRate(
     priceInUSD,

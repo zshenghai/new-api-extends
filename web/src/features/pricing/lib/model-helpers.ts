@@ -61,6 +61,7 @@ export function getDisplayGroupRatio(
   model: PricingModel,
   selectedGroup?: string
 ): number {
+  if (model.personal_ratio !== undefined) return model.personal_ratio
   const modelEnableGroups = Array.isArray(model.enable_groups)
     ? model.enable_groups
     : []

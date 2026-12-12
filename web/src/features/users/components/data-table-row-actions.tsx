@@ -35,6 +35,10 @@ import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DataTableRowActionMenu } from '@/components/data-table/core/row-action-menu'
+import {
+  sideDrawerContentClassName,
+  sideDrawerHeaderClassName,
+} from '@/components/drawer-layout'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenuItem,
@@ -42,14 +46,23 @@ import {
   DropdownMenuShortcut,
 } from '@/components/ui/dropdown-menu'
 import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
+import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import type { AdminUserManageAction } from '@/features/auth/secure-verification'
+import { SaleDiscountPanel } from '@/features/sale-discounts/sale-discount-panel'
 import { UserSubscriptionsDialog } from '@/features/subscriptions/components/dialogs/user-subscriptions-dialog'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { manageUser, resetUserPasskey, resetUserTwoFA } from '../api'
 import {
@@ -88,6 +101,8 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const [resetTwoFAOpen, setResetTwoFAOpen] = useState(false)
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false)
   const [subscriptionsDialogOpen, setSubscriptionsDialogOpen] = useState(false)
+  const [salesOpen, setSalesOpen] = useState(false)
+  const myRole = useAuthStore((state) => state.auth.user?.role ?? 0)
 
   const handleEdit = () => {
     setCurrentRow(user)
@@ -275,6 +290,16 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           </DropdownMenuShortcut>
         </DropdownMenuItem>
 
+        {(myRole === USER_ROLE.ROOT || myRole > user.role) && (
+          <DropdownMenuItem
+            onSelect={(event) => {
+              event.preventDefault()
+              setSalesOpen(true)
+            }}
+          >
+            {t('Customer special price')}
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
 
         <DropdownMenuItem
@@ -340,6 +365,16 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         confirmText={t('Reset 2FA')}
         handleConfirm={handleResetTwoFA}
       />
+
+      <Sheet open={salesOpen} onOpenChange={setSalesOpen}>
+        <SheetContent className={sideDrawerContentClassName('sm:max-w-3xl')}>
+          <SheetHeader className={sideDrawerHeaderClassName()}>
+            <SheetTitle>{t('Customer special price')}</SheetTitle>
+            <SheetDescription>{user.username}</SheetDescription>
+          </SheetHeader>
+          {salesOpen && <SaleDiscountPanel key={user.id} userId={user.id} />}
+        </SheetContent>
+      </Sheet>
 
       <UserBindingDialog
         open={bindingDialogOpen}

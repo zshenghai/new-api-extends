@@ -146,14 +146,16 @@ func TestSalePricesSQLite(t *testing.T) {
 	policy := save(SaleCommand{OperationID: "test-policy", Policy: SaleCustomerFirst, ExpectedVersion: current.Policy.ID})
 	full := save(SaleCommand{OperationID: "special-full", ExpectedVersion: u.ID, UserID: specialUser.Id, Model: modelName,
 		Action: "set", Ratio: "1", EffectiveAt: start + 6, EndsAt: start + 8})
-	save(SaleCommand{OperationID: "clear-special", ExpectedVersion: full.ID, UserID: specialUser.Id, Model: modelName,
+	cleared := save(SaleCommand{OperationID: "clear-special", ExpectedVersion: full.ID, UserID: specialUser.Id, Model: modelName,
 		Action: "clear", EffectiveAt: start + 9})
+	var lastGroupVersion int64
 	for _, tc := range []struct{ at, ratio, matched int64 }{
 		{start + 6, SaleRatioOne, full.ID}, {start + 8, 750_000_000_000, 0}, {start + 9, 750_000_000_000, 0},
 	} {
 		quotes, err := readSaleQuotes(db, specialUser.Id, nil, []string{modelName}, tc.at, false)
 		require.NoError(t, err)
 		quote := quotes.Quotes[modelName]
+		lastGroupVersion = quote.GroupRuleID
 		assert.Equal(t, policy.ID, quote.PolicyID)
 		assert.Equal(t, tc.ratio, quote.RatioScaled)
 		if tc.matched != 0 {
@@ -161,5 +163,25 @@ func TestSalePricesSQLite(t *testing.T) {
 		} else {
 			assert.Equal(t, quote.GroupRuleID, quote.MatchedRuleID)
 		}
+	}
+
+	// With a 0.50 group price and a 0.55 special price, policy changes the
+	// effective price until cancellation. Synthetic policy facts fix the clock.
+	special := save(SaleCommand{OperationID: "special55", ExpectedVersion: cleared.ID, UserID: specialUser.Id, Model: modelName,
+		Action: "set", Ratio: "0.55", EffectiveAt: start + 10})
+	save(SaleCommand{OperationID: "vip50", ExpectedVersion: lastGroupVersion, Group: "vip", Model: modelName,
+		Action: "set", Ratio: "0.50", EffectiveAt: start + 10})
+	save(SaleCommand{OperationID: "clear-55", ExpectedVersion: special.ID, UserID: specialUser.Id, Model: modelName,
+		Action: "clear", EffectiveAt: start + 12})
+	for i, strategy := range []string{SaleMinRatio, SaleCustomerFirst} {
+		at := start + 10 + int64(i)
+		key := saleKey(salePolicy, at)
+		require.NoError(t, db.Create(&ForkSalePrice{RecordKind: salePolicy, RecordKey: key, Policy: &strategy,
+			OperationID: &key, EffectiveAt: &at, CreatedAt: now}).Error)
+	}
+	for i, want := range []int64{500_000_000_000, 550_000_000_000, 500_000_000_000} {
+		quotes, err := readSaleQuotes(db, specialUser.Id, nil, []string{modelName}, start+10+int64(i), false)
+		require.NoError(t, err)
+		assert.Equal(t, want, quotes.Quotes[modelName].RatioScaled)
 	}
 }

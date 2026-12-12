@@ -888,9 +888,18 @@ func TestFrozenSaleTaskTokenSettlementAndRefund(t *testing.T) {
 	seedChannel(t, channelID)
 	seedChargedAccounting(t, userID, channelID, tokenID, reserve, 1)
 
+	previousRatios := ratio_setting.ModelRatio2JSONString()
+	previousGroups := ratio_setting.GroupRatio2JSONString()
+	t.Cleanup(func() {
+		assert.NoError(t, ratio_setting.UpdateModelRatioByJSONString(previousRatios))
+		assert.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousGroups))
+	})
+	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"test-model":1}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"old-route":0.75}`))
 	task := makeTask(userID, channelID, reserve, tokenID, BillingSourceWallet, 0)
 	task.Group = "old-route"
-	task.CreatedAt = time.Date(2026, 12, 12, 23, 59, 0, 0, time.UTC).Unix()
+	task.CreatedAt = time.Date(2026, 1, 1, 23, 59, 0, 0, time.UTC).Unix()
+	task.FinishTime = task.CreatedAt + 120
 	task.PrivateData.BillingContext.ModelRatio = 1
 	task.PrivateData.BillingContext.GroupRatio = .68
 	task.PrivateData.BillingContext.SaleQuote = &model.SaleQuote{Enabled: true, Model: "test-model", RatioScaled: 680_000_000_000, MatchedRuleID: 41, AcceptedAt: task.CreatedAt}
