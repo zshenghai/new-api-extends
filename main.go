@@ -190,6 +190,7 @@ func main() {
 	// switch are enforced inside the runner and each handler's Enabled().
 	controller.RegisterScheduledSystemTasks()
 	service.StartSystemTaskRunner()
+	service.StartSalePriceHistory()
 
 	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
 		common.BatchUpdateEnabled = true
@@ -340,6 +341,7 @@ func InitResources() error {
 		common.FatalLog(common.LogText("failed to initialize database: %s", err.Error()))
 		return err
 	}
+	model.BindSalePricingDB()
 	// Before the loads below: a write made while they run is reloaded later.
 	service.ReadStartupSyncRevisions()
 	if err = authz.Init(model.DB); err != nil {

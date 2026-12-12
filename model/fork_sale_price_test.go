@@ -1,0 +1,165 @@
+package model
+
+import (
+	"context"
+	"path/filepath"
+	"sync"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+func TestSalePricesSQLite(t *testing.T) {
+	ctx := context.Background()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "sales.db")+"?_pragma=busy_timeout(5000)"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, sqlDB.Close()) })
+	var sqliteVersion string
+	require.NoError(t, db.Raw("SELECT sqlite_version()").Scan(&sqliteVersion).Error)
+	t.Log("SQLite", sqliteVersion)
+	prevDB, prevSaleDB, prevType := DB, saleRuntimeDB.Load(), common.MainDatabaseType()
+	DB = db
+	saleRuntimeDB.Store(db)
+	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
+	t.Cleanup(func() { DB = prevDB; saleRuntimeDB.Store(prevSaleDB); common.SetMainDatabaseType(prevType) })
+
+	require.NoError(t, db.AutoMigrate(&User{}, &Token{}, &Task{}))
+	groupUser := User{Username: "group-client", Group: "vip", AffCode: "a1"}
+	specialUser := User{Username: "special-client", Group: "vip", AffCode: "a2"}
+	require.NoError(t, db.Create(&groupUser).Error)
+	require.NoError(t, db.Create(&specialUser).Error)
+	legacyKey := Token{UserId: specialUser.Id, Group: "old-route", Key: "test-key", ModelLimitsEnabled: true, ModelLimits: "model-B"}
+	require.NoError(t, db.Create(&legacyKey).Error)
+	legacyTask := Task{UserId: specialUser.Id, TaskID: "legacy-task", Quota: 68}
+	require.NoError(t, db.Create(&legacyTask).Error)
+	require.NoError(t, migrateSalePrices(db))
+	require.NoError(t, migrateSalePrices(db))
+	var savedKey Token
+	var savedTask Task
+	require.NoError(t, db.First(&savedKey, legacyKey.Id).Error)
+	require.NoError(t, db.First(&savedTask, legacyTask.ID).Error)
+	assert.Equal(t, "old-route", savedKey.Group)
+	assert.Equal(t, "model-B", savedKey.ModelLimits)
+	assert.Equal(t, 68, savedTask.Quota)
+
+	save := func(cmd SaleCommand) ForkSalePrice {
+		t.Helper()
+		row, err := SaveSaleCommand(ctx, cmd, 99, common.RoleAdminUser, nil)
+		require.NoError(t, err)
+		return row
+	}
+	const modelName = "model-B"
+	now, err := saleDatabaseTime(db)
+	require.NoError(t, err)
+	// Put the expiration at a UTC day boundary without waiting for wall time.
+	start := (now/86400+2)*86400 - 3
+	initial := saleKey("test-enable", now)
+	require.NoError(t, db.Create(&ForkSalePrice{RecordKind: saleActivation, RecordKey: initial, Action: new("enable"),
+		OperationID: &initial, EffectiveAt: new(start + 1), CreatedAt: now}).Error)
+	for _, user := range []User{groupUser, specialUser} {
+		require.NoError(t, insertSaleMembership(db, user.Id, "", user.Group, 0, start+1, saleKey("initial", user.Id)))
+	}
+	g := save(SaleCommand{OperationID: "vip80", Group: "vip", Model: modelName, Action: "set", Ratio: "0.80", EffectiveAt: start})
+	u := save(SaleCommand{OperationID: "special65", UserID: specialUser.Id, Model: modelName, Action: "set", Ratio: "0.650000000000", EffectiveAt: start, EndsAt: start + 3})
+	second := SaleCommand{OperationID: "vip70", ExpectedVersion: g.ID, Group: "vip", Model: modelName, Action: "set", Ratio: "0.70", EffectiveAt: start + 2}
+	g2 := save(second)
+	assert.Equal(t, g2.ID, save(second).ID)
+	second.Ratio = "0.71"
+	_, err = SaveSaleCommand(ctx, second, 99, common.RoleAdminUser, nil)
+	require.ErrorIs(t, err, ErrSaleConflict)
+	for _, invalid := range []string{"0", "-0.5", "1.000000000001", "0.0000000000001", "68e-2"} {
+		_, err := ParseSaleRatio(invalid)
+		assert.ErrorIs(t, err, ErrSaleInput)
+	}
+	one, err := ParseSaleRatio("0.000000000001")
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, one)
+
+	for _, tc := range []struct {
+		id   int
+		at   int64
+		want int64
+	}{
+		{groupUser.Id, start + 2, 700_000_000_000},
+		{specialUser.Id, start + 2, 650_000_000_000},
+		{specialUser.Id, start + 3, 700_000_000_000},
+	} {
+		quotes, err := readSaleQuotes(db, tc.id, nil, []string{modelName, "MODEL-B", "new-model"}, tc.at, false)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, quotes.Quotes[modelName].RatioScaled)
+		assert.Equal(t, SaleRatioOne, quotes.Quotes["MODEL-B"].RatioScaled)
+		assert.Equal(t, SaleRatioOne, quotes.Quotes["new-model"].RatioScaled)
+	}
+	for _, cutoff := range []int64{start + 2, start + 4, start + 4} {
+		for more := true; more; {
+			more, err = processSaleHistoryPage(ctx, cutoff)
+			require.NoError(t, err)
+		}
+	}
+	rows, total, through, err := ListSaleChanges(ctx, specialUser.Id, common.RoleAdminUser, modelName, 0, 0, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.EqualValues(t, 2, total)
+	assert.Equal(t, start+4, through)
+	assert.Equal(t, u.ID, *rows[0].SourceID)
+	assert.EqualValues(t, 650_000_000_000, *rows[0].OldRatioScaled)
+	assert.EqualValues(t, 700_000_000_000, *rows[0].RatioScaled)
+	assert.Equal(t, "end", *rows[0].Boundary)
+	assert.Equal(t, "opening", *rows[1].Boundary)
+	rows, _, _, err = ListSaleChanges(ctx, groupUser.Id, common.RoleAdminUser, modelName, 0, 0, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.EqualValues(t, 800_000_000_000, *rows[0].OldRatioScaled)
+	assert.EqualValues(t, 700_000_000_000, *rows[0].RatioScaled)
+
+	var wait sync.WaitGroup
+	results := make(chan error, 2)
+	for _, op := range []string{"race-one", "race-two"} {
+		wait.Go(func() {
+			_, err := SaveSaleCommand(ctx, SaleCommand{OperationID: op, ExpectedVersion: g2.ID, Group: "vip", Model: modelName,
+				Action: "set", Ratio: "0.75", EffectiveAt: start + 5}, 99, common.RoleAdminUser, nil)
+			results <- err
+		})
+	}
+	wait.Wait()
+	close(results)
+	var passed, conflicted int
+	for err := range results {
+		if err == nil {
+			passed++
+		} else if assert.ErrorIs(t, err, ErrSaleConflict) {
+			conflicted++
+		}
+	}
+	assert.Equal(t, 1, passed)
+	assert.Equal(t, 1, conflicted)
+
+	// Explicit 1 wins under customer-first; clear and expiry are not undiscounted overrides.
+	current, err := readSaleQuotes(db, specialUser.Id, nil, nil, now, true)
+	require.NoError(t, err)
+	policy := save(SaleCommand{OperationID: "test-policy", Policy: SaleCustomerFirst, ExpectedVersion: current.Policy.ID})
+	full := save(SaleCommand{OperationID: "special-full", ExpectedVersion: u.ID, UserID: specialUser.Id, Model: modelName,
+		Action: "set", Ratio: "1", EffectiveAt: start + 6, EndsAt: start + 8})
+	save(SaleCommand{OperationID: "clear-special", ExpectedVersion: full.ID, UserID: specialUser.Id, Model: modelName,
+		Action: "clear", EffectiveAt: start + 9})
+	for _, tc := range []struct{ at, ratio, matched int64 }{
+		{start + 6, SaleRatioOne, full.ID}, {start + 8, 750_000_000_000, 0}, {start + 9, 750_000_000_000, 0},
+	} {
+		quotes, err := readSaleQuotes(db, specialUser.Id, nil, []string{modelName}, tc.at, false)
+		require.NoError(t, err)
+		quote := quotes.Quotes[modelName]
+		assert.Equal(t, policy.ID, quote.PolicyID)
+		assert.Equal(t, tc.ratio, quote.RatioScaled)
+		if tc.matched != 0 {
+			assert.Equal(t, tc.matched, quote.MatchedRuleID)
+		} else {
+			assert.Equal(t, quote.GroupRuleID, quote.MatchedRuleID)
+		}
+	}
+}

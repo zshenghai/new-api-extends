@@ -688,7 +688,7 @@ func (user *User) Insert(inviterId int) error {
 				user.SetSetting(defaultSetting)
 			}
 
-			return tx.Create(user).Error
+			return user.createWithSaleMembership(tx)
 		})
 	}); err != nil {
 		return err
@@ -751,8 +751,15 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 			user.SetSetting(defaultSetting)
 		}
 
-		return tx.Create(user).Error
+		return user.createWithSaleMembership(tx)
 	})
+}
+
+func (user *User) createWithSaleMembership(tx *gorm.DB) error {
+	if err := tx.Create(user).Error; err != nil {
+		return err
+	}
+	return recordSaleMembership(tx, user.Id, "", user.Group, 0)
 }
 
 // FinalizeOAuthUserCreation performs post-transaction tasks for OAuth user creation.
@@ -816,8 +823,13 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 	}
 	newUser := *user
 	current := User{}
-	if err = tx.First(&current, user.Id).Error; err != nil {
+	if err = lockForUpdate(tx).First(&current, user.Id).Error; err != nil {
 		return err
+	}
+	if newUser.Group != "" && newUser.Group != current.Group {
+		if err := recordSaleMembership(tx, user.Id, current.Group, newUser.Group, 0); err != nil {
+			return err
+		}
 	}
 	// Updates(struct) ignores zero values. Match that behavior when deciding
 	// whether this request actually changes authentication-sensitive state;
@@ -853,7 +865,7 @@ func (user *User) Edit(updatePassword bool) error {
 		return err
 	}
 	if err := DB.Transaction(func(tx *gorm.DB) error {
-		return user.EditWithTx(tx, updatePassword)
+		return user.EditWithTx(tx, updatePassword, 0)
 	}); err != nil {
 		return err
 	}
@@ -867,7 +879,7 @@ func (user *User) Edit(updatePassword bool) error {
 	return nil
 }
 
-func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
+func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool, operator int) error {
 	var err error
 	if updatePassword {
 		user.Password, err = common.HashAccountPassword(user.Password)
@@ -888,8 +900,13 @@ func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 	}
 
 	current := User{}
-	if err = tx.First(&current, user.Id).Error; err != nil {
+	if err = lockForUpdate(tx).First(&current, user.Id).Error; err != nil {
 		return err
+	}
+	if newUser.Group != current.Group {
+		if err := recordSaleMembership(tx, user.Id, current.Group, newUser.Group, operator); err != nil {
+			return err
+		}
 	}
 	authChanged := (updatePassword && current.Password != newUser.Password) || current.Group != newUser.Group
 	if authChanged {

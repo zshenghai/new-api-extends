@@ -486,6 +486,9 @@ func downgradeUserGroupForSubscriptionTx(tx *gorm.DB, sub *UserSubscription, now
 	if target == "" || target == currentGroup {
 		return "", nil
 	}
+	if err := recordSaleMembership(tx, sub.UserId, currentGroup, target, 0); err != nil {
+		return "", err
+	}
 	if err := tx.Model(&User{}).Where("id = ?", sub.UserId).
 		Update("group", target).Error; err != nil {
 		return "", err
@@ -535,6 +538,9 @@ func CreateUserSubscriptionFromPlanTx(tx *gorm.DB, userId int, plan *Subscriptio
 		}
 		if currentGroup != upgradeGroup {
 			prevGroup = currentGroup
+			if err := recordSaleMembership(tx, userId, currentGroup, upgradeGroup, 0); err != nil {
+				return nil, err
+			}
 			if err := tx.Model(&User{}).Where("id = ?", userId).
 				Update("group", upgradeGroup).Error; err != nil {
 				return nil, err
@@ -1234,6 +1240,9 @@ func ExpireDueSubscriptions(limit int) (int, error) {
 			}
 			if target == "" || target == currentGroup {
 				return nil
+			}
+			if err := recordSaleMembership(tx, userId, currentGroup, target, 0); err != nil {
+				return err
 			}
 			if err := tx.Model(&User{}).Where("id = ?", userId).
 				Update("group", target).Error; err != nil {
