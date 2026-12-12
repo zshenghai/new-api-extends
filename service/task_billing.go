@@ -58,6 +58,9 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo, task *model
 		other.SetPublic("model_ratio", info.PriceData.ModelRatio)
 	}
 	other.SetPublic("group_ratio", info.PriceData.GroupRatioInfo.GroupRatio)
+	if quote := info.SaleQuote; quote != nil && quote.Enabled {
+		other.SetAdmin("sale_quote", quote)
+	}
 	if info.PriceData.GroupRatioInfo.HasSpecialRatio {
 		other.SetPublic("user_group_ratio", info.PriceData.GroupRatioInfo.GroupSpecialRatio)
 	}
@@ -159,6 +162,9 @@ func taskBillingOther(task *model.Task) *model.LogOther {
 			other.SetPublic("model_ratio", bc.ModelRatio)
 		}
 		other.SetPublic("group_ratio", bc.GroupRatio)
+		if bc.SaleQuote != nil {
+			other.SetAdmin("sale_quote", bc.SaleQuote)
+		}
 		if priceData := taskBillingContextPriceData(bc); priceData != nil {
 			for k, v := range priceData.OtherRatios() {
 				if !other.SetPublic(k, v) {
@@ -390,33 +396,32 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 
 	modelName := taskModelName(task)
 
-	// 获取模型价格和倍率
-	modelRatio, hasRatioSetting, _ := ratio_setting.GetModelRatio(modelName)
-	// 只有配置了倍率(非固定价格)时才按 token 重新计费
-	if !hasRatioSetting || modelRatio <= 0 {
-		return false
-	}
-
-	// 获取用户和组的倍率信息
-	group := task.Group
-	if group == "" {
-		user, err := model.GetUserById(task.UserId, false)
-		if err == nil {
-			group = user.Group
+	bc := task.PrivateData.BillingContext
+	var modelRatio, finalGroupRatio float64
+	if bc != nil && bc.SaleQuote != nil && bc.SaleQuote.Enabled {
+		modelRatio, finalGroupRatio = bc.ModelRatio, bc.SaleQuote.Ratio()
+	} else {
+		var configured bool
+		modelRatio, configured, _ = ratio_setting.GetModelRatio(modelName)
+		if !configured || modelRatio <= 0 {
+			return false
+		}
+		group := task.Group
+		if group == "" {
+			if user, err := model.GetUserById(task.UserId, false); err == nil {
+				group = user.Group
+			}
+		}
+		if group == "" {
+			return false
+		}
+		finalGroupRatio = ratio_setting.GetGroupRatio(group)
+		if ratio, ok := ratio_setting.GetGroupGroupRatio(group, group); ok {
+			finalGroupRatio = ratio
 		}
 	}
-	if group == "" {
+	if modelRatio <= 0 {
 		return false
-	}
-
-	groupRatio := ratio_setting.GetGroupRatio(group)
-	userGroupRatio, hasUserGroupRatio := ratio_setting.GetGroupGroupRatio(group, group)
-
-	var finalGroupRatio float64
-	if hasUserGroupRatio {
-		finalGroupRatio = userGroupRatio
-	} else {
-		finalGroupRatio = groupRatio
 	}
 
 	// 计算 OtherRatios 乘积（视频折扣、时长等）

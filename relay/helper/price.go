@@ -59,6 +59,10 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) hostty
 		groupRatioInfo.GroupRatio = ratio_setting.GetGroupRatio(relayInfo.UsingGroup)
 	}
 
+	relayInfo.LegacyGroupRatio = groupRatioInfo.GroupRatio
+	if quote := relayInfo.SaleQuote; quote != nil && quote.Enabled {
+		return hosttypes.GroupRatioInfo{GroupRatio: quote.Ratio(), GroupSpecialRatio: -1}
+	}
 	return groupRatioInfo
 }
 
@@ -71,6 +75,9 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	billingModelName := info.GetBillingModelName()
 	modelPrice, usePrice := ratio_setting.GetModelPrice(billingModelName, false)
 
+	if err := FreezeSalePrice(c, info); err != nil {
+		return hosttypes.PriceData{}, err
+	}
 	groupRatioInfo := HandleGroupRatio(c, info)
 
 	// Check if this model uses tiered_expr billing
@@ -99,6 +106,9 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		var success bool
 		var matchName string
 		modelRatio, success, matchName = ratio_setting.GetModelRatio(billingModelName)
+		if info.SaleQuote != nil && info.SaleQuote.Enabled && !ratio_setting.HasConfiguredModelRatio(billingModelName) {
+			return hosttypes.PriceData{}, modelPriceNotConfiguredError(c, matchName, info.UserId)
+		}
 		if !success {
 			acceptUnsetRatio := false
 			if info.UserSetting.AcceptUnsetRatioModel {
@@ -211,6 +221,9 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 
 // ModelPriceHelperPerCall 按次/按量计费的 PriceHelper (MJ、Task)
 func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hosttypes.PriceData, error) {
+	if err := FreezeSalePrice(c, info); err != nil {
+		return hosttypes.PriceData{}, err
+	}
 	groupRatioInfo := HandleGroupRatio(c, info)
 
 	modelPrice, success := ratio_setting.GetModelPrice(info.OriginModelName, true)
@@ -226,6 +239,9 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (hostt
 			var ratioSuccess bool
 			var matchName string
 			modelRatio, ratioSuccess, matchName = ratio_setting.GetModelRatio(info.OriginModelName)
+			if info.SaleQuote != nil && info.SaleQuote.Enabled && !ratio_setting.HasConfiguredModelRatio(info.OriginModelName) {
+				return hosttypes.PriceData{}, modelPriceNotConfiguredError(c, matchName, info.UserId)
+			}
 			acceptUnsetRatio := false
 			if info.UserSetting.AcceptUnsetRatioModel {
 				acceptUnsetRatio = true

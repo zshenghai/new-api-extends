@@ -117,6 +117,9 @@ func ChargeViolationFeeIfNeeded(ctx *gin.Context, relayInfo *relaycommon.RelayIn
 	}
 
 	groupRatio := relayInfo.PriceData.GroupRatioInfo.GroupRatio
+	if quote := relayInfo.SaleQuote; quote != nil && quote.Enabled {
+		groupRatio = relayInfo.LegacyGroupRatio
+	}
 	feeQuota := calcViolationFeeQuota(settings.ViolationDeductionAmount, groupRatio)
 	if feeQuota <= 0 {
 		return false

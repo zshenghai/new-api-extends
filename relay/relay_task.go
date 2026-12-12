@@ -263,6 +263,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	// 4. 价格计算：基础模型价格。重试可能换了插件或渠道，每次尝试都重新定价，
 	//    不沿用上一次尝试的表达式快照。
 	info.OriginModelName = modelName
+	if err := helper.FreezeSalePrice(c, info); err != nil {
+		return nil, service.TaskErrorWrapperLocal(err, "model_price_error", http.StatusServiceUnavailable)
+	}
 	info.TieredBillingSnapshot = nil
 	var priceData types.PriceData
 	var err error

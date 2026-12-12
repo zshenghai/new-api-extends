@@ -879,6 +879,35 @@ func TestRefundMidjourneyQuotaUsesLegacyChannelFallbackWithoutTokenAdjustment(t 
 // RefundTaskQuota tests
 // ===========================================================================
 
+func TestFrozenSaleTaskTokenSettlementAndRefund(t *testing.T) {
+	truncate(t)
+	const userID, tokenID, channelID = 1, 1, 1
+	const wallet, reserve = 1000, 50
+	seedUser(t, userID, wallet-reserve)
+	seedToken(t, tokenID, userID, "sk-sale-test", wallet-reserve)
+	seedChannel(t, channelID)
+	seedChargedAccounting(t, userID, channelID, tokenID, reserve, 1)
+
+	task := makeTask(userID, channelID, reserve, tokenID, BillingSourceWallet, 0)
+	task.Group = "old-route"
+	task.CreatedAt = time.Date(2026, 12, 12, 23, 59, 0, 0, time.UTC).Unix()
+	task.PrivateData.BillingContext.ModelRatio = 1
+	task.PrivateData.BillingContext.GroupRatio = .68
+	task.PrivateData.BillingContext.SaleQuote = &model.SaleQuote{Enabled: true, Model: "test-model", RatioScaled: 680_000_000_000, MatchedRuleID: 41, AcceptedAt: task.CreatedAt}
+	require.NoError(t, model.DB.Create(task).Error)
+	var restored model.Task
+	require.NoError(t, model.DB.First(&restored, task.ID).Error)
+	require.True(t, RecalculateTaskQuotaByTokens(context.Background(), &restored, 100))
+	assert.Equal(t, 68, getTaskQuota(t, task.ID))
+	assert.Equal(t, wallet-68, getUserQuota(t, userID))
+	assert.Equal(t, 18, getLastLog(t).Quota)
+	require.True(t, RefundTaskQuota(context.Background(), &restored, "upstream failed"))
+	assert.Equal(t, wallet, getUserQuota(t, userID))
+	assert.Equal(t, wallet, getTokenRemainQuota(t, tokenID))
+	assert.Equal(t, 68, getLastLog(t).Quota)
+	assert.Zero(t, getTaskQuota(t, task.ID))
+}
+
 func TestRefundTaskQuota_Wallet(t *testing.T) {
 	truncate(t)
 	ctx := context.Background()

@@ -88,6 +88,8 @@ type RelayInfo struct {
 	UserId            int
 	UsingGroup        string // 使用的分组，当auto跨分组重试时，会变动
 	UserGroup         string // 用户所在分组
+	SaleQuote         *hosttypes.SaleQuote
+	LegacyGroupRatio  float64 // Independent of sales pricing; used by violation fees.
 	TokenUnlimited    bool
 	StartTime         time.Time
 	FirstResponseTime time.Time
