@@ -53,7 +53,24 @@ export type SaleCommand = {
   ends_at?: number
 }
 
+export type CustomerSaleModel = {
+  model: string
+  available: boolean
+  has_base_price: boolean
+  ratio_scaled?: number
+  legacy_routes?: { group: string; ratio: number }[]
+}
+
 type Response<T> = { success: boolean; message: string; data: T }
+
+export async function getCustomerSaleModels(userId: number) {
+  const { data } = await api.get<
+    Response<{ enabled: boolean; models: CustomerSaleModel[] }>
+  >('/api/sale-discounts', {
+    params: { user_id: userId, view: 'customer_models' },
+  })
+  return requireServerSuccess(data).data
+}
 
 export async function getSalePreview(params: {
   model?: string
@@ -77,10 +94,11 @@ export async function getSalePolicyExample(policy: SalePolicy) {
   return requireServerSuccess(data).data
 }
 
-export async function saveSaleCommand(command: SaleCommand) {
+export async function saveSaleCommand(command: SaleCommand, proof?: string) {
   const { data } = await api.post<Response<SaleRow>>(
     '/api/sale-discounts',
-    command
+    command,
+    proof ? { headers: { 'X-Security-Proof': proof } } : undefined
   )
   return requireServerSuccess(data).data
 }

@@ -31,12 +31,7 @@ import {
   requireServerSuccess,
 } from '@/lib/server-error-message'
 
-import {
-  getSalePolicyExample,
-  getSalePreview,
-  saveSaleCommand,
-  type SaleCommand,
-} from './api'
+import { getSalePreview, saveSaleCommand, type SaleCommand } from './api'
 import { formatSaleRatio, formatSaleTime, saleTimestamp } from './format'
 import { SaleHistory } from './sale-history'
 
@@ -62,6 +57,8 @@ export function SaleDiscountPanel(props: {
   userId?: number
   modelName?: string
   modelOptions?: string[]
+  readOnly?: boolean
+  hideEffectiveMultiplier?: boolean
 }) {
   const { t } = useTranslation()
   const [selectedModel, setModel] = useState('')
@@ -79,7 +76,7 @@ export function SaleDiscountPanel(props: {
     queryKey: ['enabled-channel-models'],
     queryFn: async () =>
       requireServerSuccess(await getEnabledModels()).data ?? [],
-    enabled: Boolean(props.userId),
+    enabled: Boolean(props.userId && !props.modelName),
   })
   const options = props.modelOptions ?? models.data ?? []
 
@@ -117,14 +114,19 @@ export function SaleDiscountPanel(props: {
           key={JSON.stringify(scope)}
           scope={scope}
           data={preview.data}
+          readOnly={props.readOnly}
+          hideEffectiveMultiplier={props.hideEffectiveMultiplier}
         />
       )}
-      {props.userId !== undefined && (
-        <SaleHistory
-          key={`${props.userId}:${model}`}
-          user={props.userId}
-          model={model}
-        />
+      {props.userId !== undefined && model && (
+        <SideDrawerSection>
+          <h3 className='font-medium'>{t('Effective sales price history')}</h3>
+          <SaleHistory
+            key={`${props.userId}:${model}`}
+            user={props.userId}
+            model={model}
+          />
+        </SideDrawerSection>
       )}
     </div>
   )
@@ -133,6 +135,8 @@ export function SaleDiscountPanel(props: {
 function SaleRuleEditor(props: {
   scope: { user_id?: number; group?: string; model: string }
   data: Awaited<ReturnType<typeof getSalePreview>>
+  readOnly?: boolean
+  hideEffectiveMultiplier?: boolean
 }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
@@ -164,11 +168,6 @@ function SaleRuleEditor(props: {
     },
   })
   const client = useQueryClient()
-  const comparison = useQuery({
-    queryKey: ['sale-discounts', 'compare', confirmation?.policy],
-    queryFn: () => getSalePolicyExample(confirmation?.policy ?? 'min_ratio'),
-    enabled: Boolean(confirmation?.policy),
-  })
   const save = useMutation({
     meta: { errorToast: false },
     mutationFn: (draft: Draft) => {
@@ -235,10 +234,6 @@ function SaleRuleEditor(props: {
         ? t('Customer special price')
         : t('Group discount')
   }
-  const nextPolicy =
-    preview.policy.policy === 'customer_first' ? 'min_ratio' : 'customer_first'
-  const nextAction = preview.enabled ? 'disable' : 'enable'
-
   return (
     <>
       <SideDrawerSection>
@@ -259,13 +254,21 @@ function SaleRuleEditor(props: {
                 <dd>{formatSaleRatio(quote.customer_ratio_scaled)}</dd>
               </>
             )}
-            <dt>{t('Effective multiplier')}</dt>
-            <dd>
-              {formatSaleRatio(quote.ratio_scaled)} · {reason}
-            </dd>
+            {!props.hideEffectiveMultiplier && (
+              <>
+                <dt>
+                  {preview.enabled
+                    ? t('Effective multiplier')
+                    : t('Sales multiplier preview')}
+                </dt>
+                <dd>
+                  {formatSaleRatio(quote.ratio_scaled)} · {reason}
+                </dd>
+              </>
+            )}
           </dl>
         )}
-        {model && (
+        {model && !props.readOnly && (
           <Form {...form}>
             <form className='space-y-3' onSubmit={form.handleSubmit(apply)}>
               <FormField
@@ -356,87 +359,54 @@ function SaleRuleEditor(props: {
           </Form>
         )}
         {ownRules.length > 0 && (
-          <StaticDataTable
-            data={ownRules}
-            getRowKey={(row) => String(row.id)}
-            columns={[
-              { id: 'version', header: t('Version'), cell: (row) => row.id },
-              {
-                id: 'ratio',
-                header: t('Ratio'),
-                cell: (row) =>
-                  row.action === 'clear'
-                    ? t('Cleared')
-                    : formatSaleRatio(row.ratio_scaled),
-              },
-              {
-                id: 'at',
-                header: t('Effective time'),
-                cell: (row) => formatSaleTime(row.effective_at, locale),
-              },
-              {
-                id: 'end',
-                header: t('Expiration Time'),
-                cell: (row) => formatSaleTime(row.ends_at, locale),
-              },
-              {
-                id: 'state',
-                header: t('Status'),
-                cell: (row) => {
-                  if (row.effective_at > preview.at) return t('Scheduled')
-                  if (
-                    row.id === activeID &&
-                    row.ratio_scaled !== undefined &&
-                    row.ends_at &&
-                    row.ends_at <= preview.at
-                  ) {
-                    return t('Expired')
-                  }
-                  return row.id === activeID ? t('Current') : '—'
+          <>
+            {scope.user_id !== undefined && (
+              <h3 className='font-medium'>{t('Discount rule changes')}</h3>
+            )}
+            <StaticDataTable
+              data={ownRules}
+              getRowKey={(row) => String(row.id)}
+              columns={[
+                { id: 'version', header: t('Version'), cell: (row) => row.id },
+                {
+                  id: 'ratio',
+                  header: t('Ratio'),
+                  cell: (row) =>
+                    row.action === 'clear'
+                      ? t('Cleared')
+                      : formatSaleRatio(row.ratio_scaled),
                 },
-              },
-            ]}
-          />
+                {
+                  id: 'at',
+                  header: t('Effective time'),
+                  cell: (row) => formatSaleTime(row.effective_at, locale),
+                },
+                {
+                  id: 'end',
+                  header: t('Expiration Time'),
+                  cell: (row) => formatSaleTime(row.ends_at, locale),
+                },
+                {
+                  id: 'state',
+                  header: t('Status'),
+                  cell: (row) => {
+                    if (row.effective_at > preview.at) return t('Scheduled')
+                    if (
+                      row.id === activeID &&
+                      row.ratio_scaled !== undefined &&
+                      row.ends_at &&
+                      row.ends_at <= preview.at
+                    ) {
+                      return t('Expired')
+                    }
+                    return row.id === activeID ? t('Current') : '—'
+                  },
+                },
+              ]}
+            />
+          </>
         )}
       </SideDrawerSection>
-      {!scope.user_id && (
-        <SideDrawerSection>
-          <p className='text-sm'>
-            {t('Sales pricing policy')}:{' '}
-            {preview.policy.policy === 'customer_first'
-              ? t('Customer price first')
-              : t('Lowest multiplier first')}
-          </p>
-          <div className='flex flex-wrap gap-2'>
-            <Button
-              variant='outline'
-              disabled={save.isPending}
-              onClick={() =>
-                setConfirmation({
-                  policy: nextPolicy,
-                  expected_version: preview.policy.id,
-                })
-              }
-            >
-              {t('Change policy')}
-            </Button>
-            <Button
-              variant='outline'
-              disabled={save.isPending}
-              onClick={() =>
-                setConfirmation({
-                  action: nextAction,
-                  expected_version: preview.activation.id,
-                })
-              }
-            >
-              {preview.enabled
-                ? t('Disable sales pricing')
-                : t('Enable sales pricing')}
-            </Button>
-          </div>
-        </SideDrawerSection>
-      )}
       {form.formState.errors.root?.server?.message && (
         <p className='text-destructive text-sm' role='alert'>
           {form.formState.errors.root.server.message}
@@ -450,16 +420,12 @@ function SaleRuleEditor(props: {
           }}
           title={t('Confirm changes')}
           desc={confirmationDescription()}
-          disabled={Boolean(confirmation.policy && !comparison.isSuccess)}
           isLoading={save.isPending}
           handleConfirm={() => {
             form.clearErrors('root.server')
             save.mutate(confirmation)
           }}
         >
-          {comparison.isError && confirmation.policy && (
-            <ErrorState onRetry={() => void comparison.refetch()} />
-          )}
           {form.formState.errors.root?.server?.message && (
             <p className='text-destructive text-sm' role='alert'>
               {form.formState.errors.root.server.message}
@@ -471,31 +437,9 @@ function SaleRuleEditor(props: {
   )
 
   function confirmationDescription() {
-    if (confirmation?.policy) {
-      const example = comparison.data
-      return (
-        <>
-          <p>{t('This affects all models with customer special prices.')}</p>
-          {example && (
-            <p>
-              {example.model}: {formatSaleRatio(example.before)} →{' '}
-              {formatSaleRatio(example.after)}
-            </p>
-          )}
-          {comparison.isSuccess && !example && (
-            <p>{t('No current price would change.')}</p>
-          )}
-        </>
-      )
-    }
-    if (confirmation?.action === 'clear') {
-      const remaining = scope.user_id
-        ? quote?.group_ratio_scaled
-        : quote?.customer_ratio_scaled
-      return `${t('Clear discount')} · ${model}: ${formatSaleRatio(quote?.ratio_scaled)} → ${formatSaleRatio(remaining ?? 1e12)}`
-    }
-    return t(
-      'This changes pricing for new requests only. Compare existing customer prices before switching.'
-    )
+    const remaining = scope.user_id
+      ? quote?.group_ratio_scaled
+      : quote?.customer_ratio_scaled
+    return `${t('Clear discount')} · ${model}: ${formatSaleRatio(quote?.ratio_scaled)} → ${formatSaleRatio(remaining ?? 1e12)}`
   }
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
@@ -317,6 +318,58 @@ func PreviewSaleQuotes(ctx context.Context, id, role int, group string, names []
 		return nil
 	})
 	return quotes, rules, err
+}
+
+// PreviewCustomerSaleModels returns one quote per model for the customer's
+// available routes, plus previously configured or priced models for traceability.
+func PreviewCustomerSaleModels(ctx context.Context, id, role int, usableGroups func(string) []string) (quotes SaleQuotes, routes map[string][]string, err error) {
+	routes = make(map[string][]string)
+	err = withSaleSnapshot(ctx, func(tx *gorm.DB, at int64) error {
+		if err := CheckSaleCustomer(tx, id, role); err != nil {
+			return err
+		}
+		var user User
+		if err := tx.Select("group").First(&user, id).Error; err != nil {
+			return err
+		}
+		group := user.Group
+		if group == "" {
+			group = SaleDefaultRoute
+		}
+		groups := usableGroups(group)
+		var abilities []Ability
+		if err := tx.Select("group", "model").Where(map[string]any{"group": groups, "enabled": true}).
+			Where("channel_id IN (?)", tx.Model(&Channel{}).Select("id").Where("status = ?", common.ChannelStatusEnabled)).Find(&abilities).Error; err != nil {
+			return err
+		}
+		for _, ability := range abilities {
+			// Keep group and model names exact even under case-insensitive collations.
+			if !slices.Contains(groups, ability.Group) || slices.Contains(routes[ability.Model], ability.Group) {
+				continue
+			}
+			routes[ability.Model] = append(routes[ability.Model], ability.Group)
+		}
+		// Digests preserve distinct request names even under case-insensitive collations.
+		var recorded []ForkSalePrice
+		if err := tx.Select("origin_model_name", "scope_key", "model_key").Distinct().
+			Where("user_id = ? AND record_kind IN ?", id, []string{saleUserRule, salePriceChange}).Find(&recorded).Error; err != nil {
+			return err
+		}
+		for _, row := range recorded {
+			if _, ok := routes[*row.OriginModelName]; !ok {
+				routes[*row.OriginModelName] = nil
+			}
+		}
+		names := make([]string, 0, len(routes))
+		for name, groups := range routes {
+			if len(groups) > 0 {
+				names = append(names, name)
+			}
+		}
+		quotes, err = readSaleQuotes(tx, id, &group, names, at, false)
+		return err
+	})
+	return quotes, routes, err
 }
 
 func ListSaleChanges(ctx context.Context, userID, role int, name string, start, end int64, offset, limit int) (rows []ForkSalePrice, total, processed int64, err error) {

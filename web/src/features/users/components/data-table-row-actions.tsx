@@ -58,7 +58,7 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import type { AdminUserManageAction } from '@/features/auth/secure-verification'
-import { SaleDiscountPanel } from '@/features/sale-discounts/sale-discount-panel'
+import { CustomerSalePrices } from '@/features/sale-discounts/customer-sale-prices'
 import { UserSubscriptionsDialog } from '@/features/subscriptions/components/dialogs/user-subscriptions-dialog'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
@@ -372,7 +372,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             <SheetTitle>{t('Customer special price')}</SheetTitle>
             <SheetDescription>{user.username}</SheetDescription>
           </SheetHeader>
-          {salesOpen && <SaleDiscountPanel key={user.id} userId={user.id} />}
+          {salesOpen && <CustomerSalePrices key={user.id} userId={user.id} />}
         </SheetContent>
       </Sheet>
 

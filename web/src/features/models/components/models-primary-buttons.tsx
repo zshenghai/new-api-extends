@@ -16,7 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Plus, MoreHorizontal, List, AlertCircle } from 'lucide-react'
+import { Plus, MoreHorizontal, List, AlertCircle, Settings } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -29,6 +30,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useCanEditModelPricing } from '@/features/model-pricing/api'
+import { SalePricingSettings } from '@/features/sale-discounts/sale-pricing-settings'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -38,6 +40,7 @@ export function ModelsPrimaryButtons() {
   const { t } = useTranslation()
   const { setOpen, setCurrentRow } = useModels()
   const canPrice = useCanEditModelPricing()
+  const [salesSettingsOpen, setSalesSettingsOpen] = useState(false)
   // The order is a site setting, which only the root user can save.
   const isRoot = useAuthStore(
     (state) => state.auth.user?.role === ROLE.SUPER_ADMIN
@@ -114,8 +117,17 @@ export function ModelsPrimaryButtons() {
               <List className='h-4 w-4' />
             </DropdownMenuShortcut>
           </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setSalesSettingsOpen(true)}>
+            {t('Sales pricing settings')}
+            <DropdownMenuShortcut>
+              <Settings className='size-4' />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {salesSettingsOpen && (
+        <SalePricingSettings onClose={() => setSalesSettingsOpen(false)} />
+      )}
     </div>
   )
 }

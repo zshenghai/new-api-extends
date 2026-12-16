@@ -46,6 +46,7 @@ export type SecurityProofScope =
   | 'admin.user.passkey.reset'
   | 'admin.user.2fa.disable'
   | 'admin.user.binding.clear'
+  | 'admin.sales_pricing.update'
 
 /** ManageUser actions that change a user's status or role and need step-up. */
 export type AdminUserManageAction = 'disable' | 'enable' | 'promote' | 'demote'
@@ -58,6 +59,13 @@ export type VerificationOperation =
     }
   | { scope: 'account.binding.unbind'; context: { provider_id: number } }
   | { scope: 'admin.user.create'; context: { role: number } }
+  | {
+      scope: 'admin.sales_pricing.update'
+      context: {
+        change: 'enable' | 'disable' | 'min_ratio' | 'customer_first'
+        expected_version: number
+      }
+    }
   | {
       scope:
         | 'admin.user.update'
@@ -98,6 +106,7 @@ export type VerificationOperation =
         | 'access_token.update'
         | 'access_token.revoke'
         | `admin.user.${string}`
+        | 'admin.sales_pricing.update'
       >
       context?: Record<string, never>
     }

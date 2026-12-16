@@ -1,0 +1,142 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { api } from '@/lib/api'
+
+import { CustomerSalePrices } from '../customer-sale-prices'
+
+const userId = 14
+const legacyModel = {
+  model: 'kimi-k3.1-pro',
+  available: true,
+  has_base_price: true,
+  legacy_routes: [
+    { group: 'kiro', ratio: 0.42 },
+    { group: 'self', ratio: 0.55 },
+  ],
+}
+
+function renderCustomer() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <CustomerSalePrices userId={userId} />
+    </QueryClientProvider>
+  )
+  return userEvent.setup()
+}
+
+afterEach(() => vi.restoreAllMocks())
+
+it('shows only model and current legacy multipliers, then loads history for the selected model', async () => {
+  const get = vi.spyOn(api, 'get').mockImplementation(async (path, config) => {
+    const params = config?.params as { view?: string } | undefined
+    if (params?.view === 'customer_models') {
+      return {
+        data: {
+          success: true,
+          data: { enabled: false, models: [legacyModel] },
+        },
+      }
+    }
+    if (path === '/api/sale-discounts/history') {
+      return {
+        data: {
+          success: true,
+          data: {
+            processed_through: 1796620000,
+            page: { total: 0, items: [] },
+          },
+        },
+      }
+    }
+    return {
+      data: {
+        success: true,
+        data: {
+          preview: {
+            enabled: false,
+            at: 1796620000,
+            group: 'vip',
+            quotes: { [legacyModel.model]: { ratio_scaled: 750000000000 } },
+          },
+          rules: [],
+          groups: ['vip'],
+        },
+      },
+    }
+  })
+  const user = renderCustomer()
+  const model = await screen.findByRole('button', { name: legacyModel.model })
+  expect(
+    screen.getAllByRole('columnheader').map((cell) => cell.textContent)
+  ).toEqual(['Model', 'Current multiplier'])
+  expect(
+    within(screen.getAllByRole('row')[1]).getByText('0.42 / 0.55')
+  ).toBeVisible()
+  expect(get).not.toHaveBeenCalledWith(
+    '/api/sale-discounts/history',
+    expect.anything()
+  )
+
+  model.focus()
+  await user.keyboard('{Enter}')
+  expect(screen.getByRole('button', { name: 'Back' })).toHaveFocus()
+  expect(screen.getByText('kiro: 0.42')).toBeVisible()
+  expect(screen.getByText('self: 0.55')).toBeVisible()
+  expect(await screen.findByText('No history data available')).toBeVisible()
+  expect(screen.getByText('Sales multiplier preview')).toBeVisible()
+  expect(get).toHaveBeenCalledWith('/api/sale-discounts/history', {
+    params: { user_id: userId, model: legacyModel.model, p: 1, page_size: 10 },
+  })
+  await user.click(screen.getByRole('button', { name: 'Back' }))
+  expect(screen.getByRole('button', { name: legacyModel.model })).toHaveFocus()
+})
+
+it('shows an unconfigured discount as the current baseline, and retains retired models for history', async () => {
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        enabled: true,
+        preview: {
+          enabled: true,
+          at: 1796620000,
+          group: 'vip',
+          quotes: { retired: { ratio_scaled: 1000000000000 } },
+        },
+        page: { total: 0, items: [] },
+        models: [
+          {
+            model: 'baseline',
+            available: true,
+            has_base_price: true,
+            ratio_scaled: 1000000000000,
+          },
+          { model: 'retired', available: false, has_base_price: false },
+          {
+            model: 'missing-base-price',
+            available: true,
+            has_base_price: false,
+          },
+        ],
+      },
+    },
+  })
+  const user = renderCustomer()
+  const baseline = await screen.findByRole('row', { name: 'baseline 1' })
+  expect(baseline).toBeVisible()
+  expect(screen.getByRole('row', { name: 'retired Unavailable' })).toBeVisible()
+  expect(
+    screen.getByRole('row', { name: 'missing-base-price Not configured' })
+  ).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'retired' }))
+  expect(await screen.findByText('Sales pricing enabled')).toBeVisible()
+  expect(screen.getByText('Effective multiplier: Unavailable')).toBeVisible()
+  expect(screen.queryByText('1 · Default price')).not.toBeInTheDocument()
+})

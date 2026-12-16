@@ -72,6 +72,7 @@ export function SaleHistory(props: { user: number; model: string }) {
       </p>
       <StaticDataTable
         data={rows}
+        emptyContent={t('No history data available')}
         getRowKey={(row) => String(row.id)}
         columns={[
           {

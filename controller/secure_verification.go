@@ -168,6 +168,9 @@ func UniversalVerify(c *gin.Context) {
 	proof, err := service.VerifySecurityInput(identity, request)
 	if err != nil {
 		writeSecurityOperationError(c, err)
+		if request.Scope == service.VerificationScopeAdminSalesPricing {
+			logger.LogWarn(c.Request.Context(), common.LogText("sales pricing verification rejected: operator_id=%d code=%s", identity.UserID, c.GetString("security_error_code")))
+		}
 		return
 	}
 	recordUserSecurityAudit(c, identity.UserID, "user.security_verify", map[string]any{"method": proof.Method, "scope": proof.Scope})

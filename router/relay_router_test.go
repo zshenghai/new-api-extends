@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -17,11 +18,14 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
+	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -167,6 +171,8 @@ func TestSalesPricingAcrossKeysAndRetry(t *testing.T) {
 	t.Cleanup(func() { quotaSetting.TrustQuotaUSD = oldTrust })
 	oldMainType, oldLogType := common.MainDatabaseType(), common.LogDatabaseType()
 	oldPrice, oldGroups, oldRatios := ratio_setting.ModelPrice2JSONString(), setting.UserUsableGroups2JSONString(), ratio_setting.GroupRatio2JSONString()
+	oldOverrides := ratio_setting.GroupGroupRatio2JSONString()
+	oldPasswordLogin, oldPasswordEncryption := common.PasswordLoginEnabled, common.PasswordLoginEncryptionEnabled
 	t.Cleanup(func() {
 		if pool, ok := model.DB.ConnPool.(*gorm.PreparedStmtDB); ok {
 			pool.Close()
@@ -181,23 +187,35 @@ func TestSalesPricingAcrossKeysAndRetry(t *testing.T) {
 		assert.NoError(t, ratio_setting.UpdateModelPriceByJSONString(oldPrice))
 		assert.NoError(t, setting.UpdateUserUsableGroupsByJSONString(oldGroups))
 		assert.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(oldRatios))
+		assert.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(oldOverrides))
+		common.PasswordLoginEnabled, common.PasswordLoginEncryptionEnabled = oldPasswordLogin, oldPasswordEncryption
 		model.InvalidatePricingCache()
 	})
 	common.IsMasterNode, common.RedisEnabled, common.MemoryCacheEnabled = true, false, false
 	common.SQLitePath = "file:gateway-sales?mode=memory&cache=shared"
 	common.LogConsumeEnabled, common.RetryTimes = true, 1
-	t.Setenv("SQL_DSN", "local")
+	// Only point this destructive integration test at a disposable database.
+	dsn := os.Getenv("TEST_SALES_DISPOSABLE_DSN")
+	if dsn == "" {
+		dsn = "local"
+	}
+	t.Setenv("SQL_DSN", dsn)
 	t.Setenv("LOG_SQL_DSN", "")
 	require.NoError(t, model.InitDB())
 	require.NoError(t, model.InitLogDB())
 	t.Cleanup(model.BindSalePricingDB())
 	service.InitHttpClient()
-	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"sale-model":100,"test-A":100,"test-B":100,"test-C":100,"test-policy":100}`))
-	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":0.68,"old-route":0.68}`))
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"sale-model":100,"test-A":100,"test-B":100,"test-C":100,"test-policy":100,"test-ws":100,"test-stream":100}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":0.68,"old-route":0.68,"private":0.4}`))
+	require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"vip":{"default":0.84}}`))
+	common.PasswordLoginEnabled, common.PasswordLoginEncryptionEnabled = true, false
 	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"Default","vip":"VIP","old-route":"Old"}`))
 	unit := int(common.QuotaPerUnit)
 	user := model.User{Username: "customer", AffCode: "buyer", Group: "vip", Quota: 1000 * unit, Status: common.UserStatusEnabled}
-	admin := model.User{Username: "sales-admin", AffCode: "staff", Group: "default", Role: common.RoleAdminUser, Status: common.UserStatusEnabled}
+	const adminPassword = "sales-test-admin-password"
+	passwordHash, err := common.Password2Hash(adminPassword)
+	require.NoError(t, err)
+	admin := model.User{Username: "sales-admin", Password: passwordHash, AffCode: "staff", Group: "default", Role: common.RoleAdminUser, Status: common.UserStatusEnabled}
 	for _, account := range []*model.User{&user, &admin} {
 		require.NoError(t, model.DB.Create(account).Error)
 	}
@@ -240,15 +258,20 @@ func TestSalesPricingAcrossKeysAndRetry(t *testing.T) {
 		}
 		require.NoError(t, channel.Insert())
 	}
+	private := model.Channel{Name: "private", Group: "private", BaseURL: &success.URL, Models: "private-model", Key: "test-vendor-key", Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled}
+	require.NoError(t, private.Insert())
 	model.InvalidatePricingCache()
 	engine := gin.New()
 	SetRelayRouter(engine)
 	SetApiRouter(engine)
-	request := func(method, path, credential, body string) *httptest.ResponseRecorder {
+	request := func(method, path, credential, body string, proof ...string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		if credential != "" {
 			req.Header.Set("Authorization", "Bearer "+credential)
+		}
+		if len(proof) > 0 {
+			req.Header.Set("X-Security-Proof", proof[0])
 		}
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -270,15 +293,67 @@ func TestSalesPricingAcrossKeysAndRetry(t *testing.T) {
 		assert.Equal(t, name, log.ModelName)
 	}
 	call := func(key string, want int) { t.Helper(); charge(user.Id, key, "sale-model", want) }
-	save := func(body string) {
+	const saleAPI = "/api/sale-discounts"
+	save := func(body string, proof ...string) {
 		t.Helper()
-		rec := request(http.MethodPost, "/api/sale-discounts", adminSession.AccessToken, body)
+		rec := request(http.MethodPost, saleAPI, adminSession.AccessToken, body, proof...)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		assert.Contains(t, rec.Body.String(), `"success":true`)
 	}
+	verify := func(credential, change string, version int64, password string) *httptest.ResponseRecorder {
+		t.Helper()
+		body := fmt.Sprintf(`{"method":"password","scope":%q,"context":{"change":%q,"expected_version":%d},"password":%q}`, service.VerificationScopeAdminSalesPricing, change, version, password)
+		return request(http.MethodPost, "/api/verify", credential, body)
+	}
+	proofFor := func(change string, version int64) string {
+		t.Helper()
+		rec := verify(adminSession.AccessToken, change, version, adminPassword)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var result struct{ Data service.SecurityProof }
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result))
+		require.NotEmpty(t, result.Data.ProofToken)
+		return result.Data.ProofToken
+	}
+	listModels := func() string {
+		t.Helper()
+		rec := request(http.MethodGet, saleAPI+"?view=customer_models&user_id="+fmt.Sprint(user.Id), adminSession.AccessToken, "")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.NotContains(t, rec.Body.String(), `"model":"private-model"`)
+		return rec.Body.String()
+	}
 	save(`{"operation_id":"group-68","group":"vip","model":"sale-model","action":"set","ratio":"0.68"}`)
 	call(legacy.Key, 68) // Legacy route before activation, with preconfiguration already saved.
-	save(`{"operation_id":"enable-sales","action":"enable"}`)
+	assert.JSONEq(t, `{"success":true,"message":"","data":{"enabled":false,"models":[
+		{"model":"sale-model","available":true,"has_base_price":true,"legacy_routes":[{"group":"default","ratio":0.84},{"group":"old-route","ratio":0.68}]},
+		{"model":"test-A","available":true,"has_base_price":true,"legacy_routes":[{"group":"default","ratio":0.84}]},
+		{"model":"test-B","available":true,"has_base_price":true,"legacy_routes":[{"group":"default","ratio":0.84}]},
+		{"model":"test-C","available":true,"has_base_price":true,"legacy_routes":[{"group":"default","ratio":0.84}]},
+		{"model":"test-policy","available":true,"has_base_price":true,"legacy_routes":[{"group":"default","ratio":0.84}]}]}}`, listModels())
+	initial, _, err := model.PreviewSaleQuotes(context.Background(), 0, admin.Role, "vip", nil)
+	require.NoError(t, err)
+	version := initial.Activation.ID
+	enableBody := fmt.Sprintf(`{"operation_id":"enable-sales","action":"enable","expected_version":%d}`, version)
+	reject := func(body, proof, code string) {
+		t.Helper()
+		rec := request(http.MethodPost, saleAPI, adminSession.AccessToken, body, proof)
+		assert.Equal(t, http.StatusForbidden, rec.Code, rec.Body.String())
+		assert.Contains(t, rec.Body.String(), code)
+	}
+	reject(enableBody, "", "SECURITY_PROOF_REQUIRED")
+	badPassword := verify(adminSession.AccessToken, "enable", version, "wrong-password")
+	assert.Contains(t, badPassword.Body.String(), `"code":"SECURITY_VERIFICATION_FAILED"`)
+	assert.NotContains(t, badPassword.Body.String(), `"proof_token"`)
+	assert.Equal(t, http.StatusForbidden, verify(customerSession.AccessToken, "enable", version, "wrong-password").Code)
+	expired := proofFor("enable", version)
+	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ?", model.AuthFlowPurposeSecurityProof).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+	reject(enableBody, expired, "SECURITY_PROOF_EXPIRED")
+	proof := proofFor("enable", version)
+	reject(fmt.Sprintf(`{"operation_id":"disable-sales","action":"disable","expected_version":%d}`, version), proof, "SECURITY_PROOF_CONTEXT_MISMATCH")
+	reject(fmt.Sprintf(`{"operation_id":"enable-sales","action":"enable","expected_version":%d}`, version+1), proof, "SECURITY_PROOF_CONTEXT_MISMATCH")
+	save(enableBody, proof)
+	reject(enableBody, proof, "SECURITY_PROOF_CONSUMED")
+	assert.Contains(t, listModels(), `"model":"sale-model","available":true,"has_base_price":true,"ratio_scaled":680000000000`)
+	assert.Contains(t, listModels(), `"model":"test-A","available":true,"has_base_price":true,"ratio_scaled":1000000000000`)
 	call(legacy.Key, 68)
 	price := request(http.MethodGet, "/api/pricing?view=personal", customerSession.AccessToken, "")
 	require.Equal(t, http.StatusOK, price.Code, price.Body.String())
@@ -299,7 +374,9 @@ func TestSalesPricingAcrossKeysAndRetry(t *testing.T) {
 	charge(user.Id, policyKey.Key, "test-policy", 70)
 	preview, _, err := model.PreviewSaleQuotes(context.Background(), user.Id, admin.Role, "", nil)
 	require.NoError(t, err)
-	save(fmt.Sprintf(`{"operation_id":"customer-first","policy":"customer_first","expected_version":%d}`, preview.Policy.ID))
+	policyBody := fmt.Sprintf(`{"operation_id":"customer-first","policy":"customer_first","expected_version":%d}`, preview.Policy.ID)
+	reject(policyBody, "", "SECURITY_PROOF_REQUIRED")
+	save(policyBody, proofFor("customer_first", preview.Policy.ID))
 	charge(user.Id, policyKey.Key, "test-policy", 82)
 	call(fresh.Key, 68) // First attempt changes the sales rule; retry still charges 68.
 	assert.Positive(t, attempts.Load())
@@ -354,6 +431,138 @@ func TestSalesPricingAcrossKeysAndRetry(t *testing.T) {
 		assert.Equal(t, "default", gift.Group)
 		assert.False(t, gift.CrossGroupRetry)
 	})
+
+	t.Run("Responses WebSocket freezes each create independently", func(t *testing.T) {
+		vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			upgrader := websocket.Upgrader{}
+			conn, err := upgrader.Upgrade(w, r, nil)
+			if !assert.NoError(t, err) {
+				return
+			}
+			defer conn.Close()
+			_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+			for i := range 2 {
+				_, body, err := conn.ReadMessage()
+				if !assert.NoError(t, err) || !assert.Contains(t, string(body), `"model":"test-ws"`) {
+					return
+				}
+				if i == 0 {
+					if !assert.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.output_text.delta","delta":"first"}`))) {
+						return
+					}
+					_, err := model.SaveSaleCommand(r.Context(), model.SaleCommand{OperationID: "ws-customer-60", UserID: user.Id, Model: "test-ws", Action: "set", Ratio: "0.60"}, admin.Id, admin.Role, nil)
+					if !assert.NoError(t, err) {
+						return
+					}
+				}
+				terminal := fmt.Sprintf(`{"type":"response.completed","response":{"id":"resp_%d","status":"completed","usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}}`, i)
+				if !assert.NoError(t, conn.WriteMessage(websocket.TextMessage, []byte(terminal))) {
+					return
+				}
+			}
+		}))
+		defer vendor.Close()
+		channel := model.Channel{Name: "responses-ws", Models: "test-ws", Group: "default", Key: "test-vendor-key", BaseURL: &vendor.URL, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled}
+		channel.SetSetting(dto.ChannelSettings{ResponsesWebSocketEnabled: true})
+		require.NoError(t, channel.Insert())
+		save(`{"operation_id":"ws-group-80","group":"vip","model":"test-ws","action":"set","ratio":"0.80"}`)
+		gateway := httptest.NewServer(engine)
+		defer gateway.Close()
+		dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
+		ws, _, err := dialer.Dial("ws"+strings.TrimPrefix(gateway.URL, "http")+"/v1/responses", http.Header{"Authorization": {"Bearer " + policyKey.Key}})
+		require.NoError(t, err)
+		defer ws.Close()
+		for i, want := range []int{80, 60} {
+			var before, after model.User
+			require.NoError(t, model.DB.First(&before, user.Id).Error)
+			require.NoError(t, ws.SetReadDeadline(time.Now().Add(5*time.Second)))
+			require.NoError(t, ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"response.create","model":"test-ws","input":"hello"}`)))
+			if i == 0 {
+				_, delta, err := ws.ReadMessage()
+				require.NoError(t, err)
+				require.Contains(t, string(delta), `"type":"response.output_text.delta"`)
+			}
+			_, terminal, err := ws.ReadMessage()
+			require.NoError(t, err)
+			require.Contains(t, string(terminal), `"type":"response.completed"`)
+			require.NoError(t, model.DB.First(&after, user.Id).Error)
+			assert.Equal(t, want*unit, before.Quota-after.Quota)
+			var log model.Log
+			require.NoError(t, model.LOG_DB.Where("type = ? AND model_name = ?", model.LogTypeConsume, "test-ws").Last(&log).Error)
+			assert.Equal(t, want*unit, log.Quota)
+		}
+	})
+
+	t.Run("SSE settles the accepted sales price against the subscription", func(t *testing.T) {
+		oldTimeout := appconstant.StreamingTimeout
+		appconstant.StreamingTimeout = 5
+		t.Cleanup(func() { appconstant.StreamingTimeout = oldTimeout })
+		var changed atomic.Bool
+		vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "data: {\"id\":\"sse-test\",\"object\":\"chat.completion.chunk\",\"model\":\"test-stream\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"}}]}\n\n")
+			w.(http.Flusher).Flush()
+			if changed.CompareAndSwap(false, true) {
+				_, err := model.SaveSaleCommand(r.Context(), model.SaleCommand{OperationID: "sse-customer-65", UserID: user.Id, Model: "test-stream", Action: "set", Ratio: "0.65"}, admin.Id, admin.Role, nil)
+				assert.NoError(t, err)
+			}
+			_, _ = fmt.Fprint(w, "data: {\"id\":\"sse-test\",\"object\":\"chat.completion.chunk\",\"model\":\"test-stream\",\"choices\":[],\"usage\":{\"prompt_tokens\":1,\"completion_tokens\":1,\"total_tokens\":2}}\n\ndata: [DONE]\n\n")
+		}))
+		defer vendor.Close()
+		channel := model.Channel{Name: "chat-sse", Models: "test-stream", Group: "default", Key: "test-vendor-key", BaseURL: &vendor.URL, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled}
+		require.NoError(t, channel.Insert())
+		save(`{"operation_id":"sse-group-70","group":"vip","model":"test-stream","action":"set","ratio":"0.70"}`)
+		plan := model.SubscriptionPlan{Title: "Streaming fixture", DurationUnit: model.SubscriptionDurationMonth, DurationValue: 1, TotalAmount: int64(500 * unit), Enabled: true}
+		require.NoError(t, model.DB.Create(&plan).Error)
+		sub, err := model.CreateUserSubscriptionFromPlanTx(model.DB, user.Id, &plan, "test")
+		require.NoError(t, err)
+		require.NoError(t, model.DB.Model(&user).Update("setting", `{"billing_preference":"subscription_only"}`).Error)
+		var before, after model.User
+		require.NoError(t, model.DB.First(&before, user.Id).Error)
+		var used int64
+		for _, want := range []int{70, 65} {
+			rec := request(http.MethodPost, "/v1/chat/completions", policyKey.Key, `{"model":"test-stream","messages":[{"role":"user","content":"hello"}],"stream":true,"stream_options":{"include_usage":true}}`)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			require.Contains(t, rec.Body.String(), "data: [DONE]")
+			require.NoError(t, model.DB.First(sub, sub.Id).Error)
+			used += int64(want * unit)
+			assert.Equal(t, used, sub.AmountUsed)
+			var log model.Log
+			require.NoError(t, model.LOG_DB.Where("type = ? AND model_name = ?", model.LogTypeConsume, "test-stream").Last(&log).Error)
+			assert.Equal(t, want*unit, log.Quota)
+		}
+		require.NoError(t, model.DB.First(&after, user.Id).Error)
+		assert.Equal(t, before.Quota, after.Quota)
+	})
+
+	disableBody := fmt.Sprintf(`{"operation_id":"disable-sales","action":"disable","expected_version":%d}`, preview.Activation.ID)
+	reject(disableBody, "", "SECURITY_PROOF_REQUIRED")
+
+	const pat = model.AccessTokenPrefix + "sales-test-pat"
+	accessToken := model.UserAccessToken{TokenHash: model.AccessTokenFingerprint(pat)}
+	require.NoError(t, accessToken.SetScopes([]string{"user:write"}))
+	require.NoError(t, model.CreateUserAccessToken(admin.Id, &accessToken, 5))
+	patResponse := verify(pat, "disable", preview.Activation.ID, adminPassword)
+	assert.Equal(t, http.StatusForbidden, patResponse.Code, patResponse.Body.String())
+	assert.NotContains(t, patResponse.Body.String(), `"proof_token"`)
+
+	factor := model.TwoFA{UserId: admin.Id, Secret: "JBSWY3DPEHPK3PXP", IsEnabled: true}
+	require.NoError(t, model.DB.Create(&factor).Error)
+	passwordResponse := verify(adminSession.AccessToken, "disable", preview.Activation.ID, adminPassword)
+	assert.Contains(t, passwordResponse.Body.String(), `"code":"SECURITY_PROOF_METHOD_MISMATCH"`)
+	assert.NotContains(t, passwordResponse.Body.String(), `"proof_token"`)
+	code, err := totp.GenerateCode(factor.Secret, time.Now())
+	require.NoError(t, err)
+	verified := request(http.MethodPost, "/api/verify", adminSession.AccessToken, fmt.Sprintf(`{"method":"2fa","scope":%q,"context":{"change":"disable","expected_version":%d},"code":%q}`, service.VerificationScopeAdminSalesPricing, preview.Activation.ID, code))
+	assert.Contains(t, verified.Body.String(), `"proof_token"`)
+
+	var audit model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("action = ?", "sale_pricing.update").First(&audit).Error)
+	assert.Equal(t, admin.Id, audit.UserId)
+	auditJSON, err := common.Marshal(audit)
+	require.NoError(t, err)
+	assert.NotContains(t, string(auditJSON), adminPassword)
+	assert.NotContains(t, string(auditJSON), proof)
 
 	var before, after model.User
 	require.NoError(t, model.DB.First(&before, user.Id).Error)

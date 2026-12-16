@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -13,20 +14,31 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestSalePricesSQLite(t *testing.T) {
+func TestSalePriceRulesAndHistory(t *testing.T) {
 	ctx := context.Background()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "sales.db")+"?_pragma=busy_timeout(5000)"), &gorm.Config{})
+	const env = "TEST_SALES_MODEL_DISPOSABLE_DSN"
+	var db *gorm.DB
+	var err error
+	dbType := common.DatabaseTypeSQLite
+	versionQuery := "SELECT sqlite_version()"
+	if os.Getenv(env) != "" {
+		db, dbType, err = chooseDB(env, false)
+		versionQuery = "SELECT version()"
+	} else {
+		db, err = gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "sales.db")+"?_pragma=busy_timeout(5000)"), &gorm.Config{})
+	}
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, sqlDB.Close()) })
-	var sqliteVersion string
-	require.NoError(t, db.Raw("SELECT sqlite_version()").Scan(&sqliteVersion).Error)
-	t.Log("SQLite", sqliteVersion)
+	require.False(t, db.Migrator().HasTable(&User{}), "use a fresh disposable database")
+	var version string
+	require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
+	t.Log(dbType, version)
 	prevDB, prevSaleDB, prevType := DB, saleRuntimeDB.Load(), common.MainDatabaseType()
 	DB = db
 	saleRuntimeDB.Store(db)
-	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
+	common.SetMainDatabaseType(dbType)
 	t.Cleanup(func() { DB = prevDB; saleRuntimeDB.Store(prevSaleDB); common.SetMainDatabaseType(prevType) })
 
 	require.NoError(t, db.AutoMigrate(&User{}, &Token{}, &Task{}))
@@ -96,11 +108,24 @@ func TestSalePricesSQLite(t *testing.T) {
 		assert.Equal(t, SaleRatioOne, quotes.Quotes["MODEL-B"].RatioScaled)
 		assert.Equal(t, SaleRatioOne, quotes.Quotes["new-model"].RatioScaled)
 	}
-	for _, cutoff := range []int64{start + 2, start + 4, start + 4} {
-		for more := true; more; {
-			more, err = processSaleHistoryPage(ctx, cutoff)
-			require.NoError(t, err)
+	replayThrough := func(cutoff int64) error {
+		for {
+			more, err := processSaleHistoryPage(ctx, cutoff)
+			if err != nil || !more {
+				return err
+			}
 		}
+	}
+	require.NoError(t, replayThrough(start+2))
+	// Two workers resume the same persisted history after the cross-day expiry.
+	var wait sync.WaitGroup
+	results := make(chan error, 2)
+	for range 2 {
+		wait.Go(func() { results <- replayThrough(start + 4) })
+	}
+	wait.Wait()
+	for range 2 {
+		require.NoError(t, <-results)
 	}
 	rows, total, through, err := ListSaleChanges(ctx, specialUser.Id, common.RoleAdminUser, modelName, 0, 0, 0, 10)
 	require.NoError(t, err)
@@ -118,8 +143,6 @@ func TestSalePricesSQLite(t *testing.T) {
 	assert.EqualValues(t, 800_000_000_000, *rows[0].OldRatioScaled)
 	assert.EqualValues(t, 700_000_000_000, *rows[0].RatioScaled)
 
-	var wait sync.WaitGroup
-	results := make(chan error, 2)
 	for _, op := range []string{"race-one", "race-two"} {
 		wait.Go(func() {
 			_, err := SaveSaleCommand(ctx, SaleCommand{OperationID: op, ExpectedVersion: g2.ID, Group: "vip", Model: modelName,
