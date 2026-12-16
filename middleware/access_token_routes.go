@@ -215,11 +215,6 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	// router/authz-router.go
 	"GET /api/authz/catalog": accessTokenScopeRule("user:read"),
 
-	// Sales discounts are managed only from authenticated dashboard sessions.
-	"GET /api/sale-discounts":         accessTokenSessionRule,
-	"POST /api/sale-discounts":        accessTokenSessionRule,
-	"GET /api/sale-discounts/history": accessTokenSessionRule,
-
 	// router/api-router.go: /api/token
 	"GET /api/token/":            accessTokenScopeRule("api_key:read"),
 	"GET /api/token/search":      accessTokenScopeRule("api_key:read"),

@@ -3,14 +3,26 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StaticDataTable } from '@/components/data-table'
-import { sideDrawerFormClassName } from '@/components/drawer-layout'
+import {
+  sideDrawerContentClassName,
+  sideDrawerHeaderClassName,
+  sideDrawerFormClassName,
+} from '@/components/drawer-layout'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
+import type { User } from '@/features/users/types'
 
-import { getCustomerSaleModels, type CustomerSaleModel } from './api'
-import { formatSaleRatio } from './format'
-import { SaleDiscountPanel } from './sale-discount-panel'
+import { getCustomerSaleModels, type CustomerSaleModel } from './extend-api'
+import { formatSaleRatio } from './extend-format'
+import { SaleDiscountPanel } from './extend-sale-discount-panel'
 
 export function CustomerSalePrices(props: { userId: number }) {
   const { t } = useTranslation()
@@ -136,5 +148,28 @@ export function CustomerSalePrices(props: { userId: number }) {
         />
       )}
     </div>
+  )
+}
+
+export function CustomerSaleDrawer({
+  open,
+  onOpenChange,
+  user,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  user: User
+}) {
+  const { t } = useTranslation()
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent className={sideDrawerContentClassName('sm:max-w-3xl')}>
+        <SheetHeader className={sideDrawerHeaderClassName()}>
+          <SheetTitle>{t('Customer special price')}</SheetTitle>
+          <SheetDescription>{user.username}</SheetDescription>
+        </SheetHeader>
+        {open && <CustomerSalePrices key={user.id} userId={user.id} />}
+      </SheetContent>
+    </Sheet>
   )
 }

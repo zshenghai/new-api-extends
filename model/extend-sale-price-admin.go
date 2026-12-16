@@ -13,6 +13,8 @@ import (
 // SaleCommand appends a version. Zero effective_at means database time; the
 // operation hash retains that intent so a retry across seconds is idempotent.
 type SaleCommand struct {
+	OpeningOnly     bool   `json:"opening_only,omitempty"`
+	CancelID        int64  `json:"cancel_id,omitempty"`
 	OperationID     string `json:"operation_id"`
 	ExpectedVersion int64  `json:"expected_version"`
 	UserID          int    `json:"user_id"`
@@ -27,6 +29,12 @@ type SaleCommand struct {
 
 func (cmd SaleCommand) record() (ForkSalePrice, error) {
 	row := ForkSalePrice{OperationID: &cmd.OperationID}
+	if cmd.OpeningOnly && (cmd.UserID <= 0 || cmd.CancelID != 0) {
+		return row, ErrSaleInput
+	}
+	if cmd.CancelID < 0 || ((cmd.CancelID != 0 || cmd.OpeningOnly) && (cmd.Model == "" || cmd.Action != "clear" || cmd.EffectiveAt != 0)) {
+		return row, ErrSaleInput
+	}
 	if !saleOperationPattern.MatchString(cmd.OperationID) || cmd.ExpectedVersion < 0 || cmd.EffectiveAt < 0 || cmd.EndsAt < 0 || cmd.UserID < 0 {
 		return row, ErrSaleInput
 	}
@@ -40,7 +48,7 @@ func (cmd SaleCommand) record() (ForkSalePrice, error) {
 		if cmd.UserID > 0 {
 			row.RecordKind, row.UserID = saleUserRule, &cmd.UserID
 		} else {
-			if !validSaleName(cmd.Group, 64) || cmd.Group == "auto" {
+			if !validSaleName(cmd.Group, 64) || cmd.Group == "auto" || cmd.Group == SaleDefaultRoute {
 				return row, ErrSaleInput
 			}
 			row.RecordKind, row.GroupName = saleGroupRule, &cmd.Group
@@ -78,7 +86,7 @@ func (cmd SaleCommand) record() (ForkSalePrice, error) {
 func CheckSaleCustomer(tx *gorm.DB, id, role int) error {
 	var user User
 	// Preserve the host role boundary even when looking up a former customer's history.
-	if err := tx.Unscoped().Select("id", "role").First(&user, id).Error; err != nil {
+	if err := tx.Select("id", "role").First(&user, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrSaleForbidden
 		}
@@ -167,7 +175,27 @@ func SaveSaleCommand(ctx context.Context, cmd SaleCommand, operator, role int, v
 			return ErrSaleInput
 		}
 		row.CreatedAt, row.EffectiveAt = now, &at
-		if row.OriginModelName != nil {
+		if cmd.OpeningOnly {
+			// Mark an approved customer/model pair without setting a price or changing inheritance.
+			var state ForkSalePrice
+			if err := tx.Where("record_kind = ?", saleActivation).Where("effective_at <= ?", now).Order("effective_at DESC, id DESC").Limit(1).Find(&state).Error; err != nil {
+				return err
+			}
+			if state.Action != nil && *state.Action == "enable" {
+				return ErrSaleConflict
+			}
+			row.Boundary = new("opening")
+			row.RecordKey = saleKey("baseline", cmd.UserID, cmd.Model)
+		} else if cmd.CancelID != 0 {
+			// An immutable cancellation references one future version. It must never clear the current price.
+			target := slices.IndexFunc(versions, func(v ForkSalePrice) bool { return v.ID == cmd.CancelID && *v.OriginModelName == cmd.Model })
+			if target < 0 || *versions[target].EffectiveAt <= now || versions[target].SourceID != nil {
+				return ErrSaleConflict
+			}
+			row.SourceID = &cmd.CancelID
+			row.Boundary = new("end")
+			row.RecordKey = saleKey("cancel", cmd.CancelID)
+		} else if row.OriginModelName != nil {
 			row.RecordKey = saleKey(row.RecordKind, cmd.UserID, cmd.Group, cmd.Model, at)
 		} else {
 			row.RecordKey = saleKey(row.RecordKind, at)
@@ -206,6 +234,9 @@ func insertSaleMembership(tx *gorm.DB, id int, previous, group string, operator 
 	}
 	row := ForkSalePrice{RecordKind: saleMembership, RecordKey: saleKey(saleMembership, id, operation), OperationID: &operation,
 		UserID: &id, GroupName: &group, ScopeKey: new(saleKey(saleMembership, group)), EffectiveAt: &at, CreatedAt: at}
+	if operator == saleDeparture {
+		row.Boundary = new("end")
+	}
 	if previous != "" {
 		row.PreviousGroup = &previous
 	}
@@ -234,6 +265,10 @@ func recordSaleMembership(tx *gorm.DB, id int, previous, group string, operator 
 }
 
 type SalePolicyExample struct {
+	Customers int `json:"customers"`
+	Higher    int `json:"higher"`
+	Lower     int `json:"lower"`
+
 	Model  string `json:"model"`
 	Before int64  `json:"before"`
 	After  int64  `json:"after"`
@@ -245,10 +280,11 @@ func PreviewSalePolicy(ctx context.Context, role int, policy string) (example *S
 	}
 	err = withSaleSnapshot(ctx, func(tx *gorm.DB, at int64) error {
 		var offset int
+		customers := make(map[int]bool)
 		for {
 			var candidates []ForkSalePrice
 			if err := tx.Where("record_kind = ? AND effective_at <= ? AND ratio_scaled IS NOT NULL AND (ends_at IS NULL OR ends_at > ?)", saleUserRule, at, at).
-				Order("id DESC").Offset(offset).Limit(100).Find(&candidates).Error; err != nil {
+				Where(activeSaleVersions, at, at).Order("id DESC").Offset(offset).Limit(100).Find(&candidates).Error; err != nil {
 				return err
 			}
 			for _, row := range candidates {
@@ -275,8 +311,18 @@ func PreviewSalePolicy(ctx context.Context, role int, policy string) (example *S
 					next = min(next, *quote.GroupRatio)
 				}
 				if quote.RatioScaled != next {
-					example = &SalePolicyExample{Model: name, Before: quote.RatioScaled, After: next}
-					return nil
+					if example == nil {
+						example = &SalePolicyExample{Model: name, Before: quote.RatioScaled, After: next}
+					}
+					if !customers[*row.UserID] {
+						customers[*row.UserID] = true
+						example.Customers++
+					}
+					if next > quote.RatioScaled {
+						example.Higher++
+					} else {
+						example.Lower++
+					}
 				}
 			}
 			if len(candidates) < 100 {
@@ -377,7 +423,7 @@ func ListSaleChanges(ctx context.Context, userID, role int, name string, start, 
 		return nil, 0, 0, ErrSaleInput
 	}
 	err = withSaleSnapshot(ctx, func(tx *gorm.DB, _ int64) error {
-		if err := CheckSaleCustomer(tx, userID, role); err != nil {
+		if err := CheckSaleCustomer(tx.Unscoped(), userID, role); err != nil {
 			return err
 		}
 		cursor, err := readSaleCursor(tx)
@@ -422,7 +468,7 @@ func ListSaleChanges(ctx context.Context, userID, role int, name string, start, 
 }
 
 func (c SaleCommand) ValidateRuleTarget(tx *gorm.DB) error {
-	if c.Model == "" || c.Action == "clear" {
+	if c.Model == "" || (c.Action == "clear" && !c.OpeningOnly) {
 		return nil
 	}
 	var abilities []Ability
@@ -444,4 +490,17 @@ func (c SaleCommand) ValidateRuleTarget(tx *gorm.DB) error {
 		}
 	}
 	return fmt.Errorf("%w: model does not exist", ErrSaleInput)
+}
+
+func (user *User) createWithSaleMembership(tx *gorm.DB) error {
+	if err := tx.Create(user).Error; err != nil {
+		return err
+	}
+	return recordSaleMembership(tx, user.Id, "", user.Group, 0)
+}
+
+const saleDeparture = -1
+
+func recordSaleDeparture(tx *gorm.DB, id int) error {
+	return recordSaleMembership(tx, id, "", "", saleDeparture)
 }

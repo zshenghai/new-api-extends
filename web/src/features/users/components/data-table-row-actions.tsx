@@ -35,10 +35,6 @@ import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { DataTableRowActionMenu } from '@/components/data-table/core/row-action-menu'
-import {
-  sideDrawerContentClassName,
-  sideDrawerHeaderClassName,
-} from '@/components/drawer-layout'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenuItem,
@@ -46,19 +42,12 @@ import {
   DropdownMenuShortcut,
 } from '@/components/ui/dropdown-menu'
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet'
-import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import type { AdminUserManageAction } from '@/features/auth/secure-verification'
-import { CustomerSalePrices } from '@/features/sale-discounts/customer-sale-prices'
+import { CustomerSaleDrawer } from '@/features/extend-sale-discounts/extend-customer-sale-prices'
 import { UserSubscriptionsDialog } from '@/features/subscriptions/components/dialogs/user-subscriptions-dialog'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
@@ -366,15 +355,11 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         handleConfirm={handleResetTwoFA}
       />
 
-      <Sheet open={salesOpen} onOpenChange={setSalesOpen}>
-        <SheetContent className={sideDrawerContentClassName('sm:max-w-3xl')}>
-          <SheetHeader className={sideDrawerHeaderClassName()}>
-            <SheetTitle>{t('Customer special price')}</SheetTitle>
-            <SheetDescription>{user.username}</SheetDescription>
-          </SheetHeader>
-          {salesOpen && <CustomerSalePrices key={user.id} userId={user.id} />}
-        </SheetContent>
-      </Sheet>
+      <CustomerSaleDrawer
+        open={salesOpen}
+        onOpenChange={setSalesOpen}
+        user={user}
+      />
 
       <UserBindingDialog
         open={bindingDialogOpen}

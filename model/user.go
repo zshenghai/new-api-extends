@@ -755,13 +755,6 @@ func (user *User) InsertWithTx(tx *gorm.DB, inviterId int) error {
 	})
 }
 
-func (user *User) createWithSaleMembership(tx *gorm.DB) error {
-	if err := tx.Create(user).Error; err != nil {
-		return err
-	}
-	return recordSaleMembership(tx, user.Id, "", user.Group, 0)
-}
-
 // FinalizeOAuthUserCreation performs post-transaction tasks for OAuth user creation.
 // This should be called after the transaction commits successfully.
 func (user *User) FinalizeOAuthUserCreation(inviterId int) {
@@ -865,7 +858,7 @@ func (user *User) Edit(updatePassword bool) error {
 		return err
 	}
 	if err := DB.Transaction(func(tx *gorm.DB) error {
-		return user.EditWithTx(tx, updatePassword, 0)
+		return user.EditWithTx(tx, updatePassword)
 	}); err != nil {
 		return err
 	}
@@ -879,7 +872,11 @@ func (user *User) Edit(updatePassword bool) error {
 	return nil
 }
 
-func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool, operator int) error {
+func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
+	return user.EditWithOperatorTx(tx, updatePassword, 0)
+}
+
+func (user *User) EditWithOperatorTx(tx *gorm.DB, updatePassword bool, operator int) error {
 	var err error
 	if updatePassword {
 		user.Password, err = common.HashAccountPassword(user.Password)
@@ -997,6 +994,9 @@ func (user *User) delete(identity *AuthSessionIdentity) (int64, error) {
 		if err != nil {
 			return err
 		}
+		if err := recordSaleDeparture(tx, user.Id); err != nil {
+			return err
+		}
 		return tx.Delete(user).Error
 	}); err != nil {
 		return 0, err
@@ -1033,6 +1033,9 @@ func (user *User) HardDelete() (int64, error) {
 			}
 		}
 		if err := deleteUserAuthenticationData(tx, user.Id); err != nil {
+			return err
+		}
+		if err := recordSaleDeparture(tx, user.Id); err != nil {
 			return err
 		}
 		return tx.Unscoped().Delete(user).Error

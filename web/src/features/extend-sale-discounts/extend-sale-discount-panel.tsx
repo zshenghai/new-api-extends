@@ -31,9 +31,9 @@ import {
   requireServerSuccess,
 } from '@/lib/server-error-message'
 
-import { getSalePreview, saveSaleCommand, type SaleCommand } from './api'
-import { formatSaleRatio, formatSaleTime, saleTimestamp } from './format'
-import { SaleHistory } from './sale-history'
+import { getSalePreview, saveSaleCommand, type SaleCommand } from './extend-api'
+import { formatSaleRatio, formatSaleTime, saleTimestamp } from './extend-format'
+import { SaleHistory } from './extend-sale-history'
 
 const ruleSchema = z.object({
   ratio: z
@@ -150,6 +150,12 @@ function SaleRuleEditor(props: {
     (rule) => rule.record_kind === (scope.user_id ? 'user_rule' : 'group_rule')
   )
   const latest = ownRules[0]
+  const cancelled = new Set(
+    ownRules.filter((row) => row.boundary === 'end').map((row) => row.source_id)
+  )
+  const lastPrice = ownRules.find(
+    (row) => !row.boundary && !cancelled.has(row.id)
+  )
   const activeID = scope.user_id
     ? quote?.customer_rule_id
     : quote?.group_rule_id
@@ -162,7 +168,9 @@ function SaleRuleEditor(props: {
   const form = useForm<RuleForm>({
     resolver: zodResolver(ruleSchema),
     defaultValues: {
-      ratio: latest?.ratio_scaled ? formatSaleRatio(latest.ratio_scaled) : '',
+      ratio: lastPrice?.ratio_scaled
+        ? formatSaleRatio(lastPrice.ratio_scaled)
+        : '',
       effective: '',
       ends: '',
     },
@@ -175,7 +183,10 @@ function SaleRuleEditor(props: {
       if (last.current?.payload !== payload) {
         last.current = { payload, operation: crypto.randomUUID() }
       }
-      return saveSaleCommand({ ...draft, operation_id: last.current.operation })
+      return saveSaleCommand({
+        ...draft,
+        operation_id: last.current.operation,
+      })
     },
     onSuccess: async (saved) => {
       if (
@@ -335,7 +346,7 @@ function SaleRuleEditor(props: {
                     onClick={() => {
                       setExpectedVersion(latest?.id ?? 0)
                       form.reset({
-                        ratio: formatSaleRatio(latest?.ratio_scaled),
+                        ratio: formatSaleRatio(lastPrice?.ratio_scaled),
                         effective: '',
                         ends: '',
                       })
@@ -344,6 +355,23 @@ function SaleRuleEditor(props: {
                     {t('Reload')}
                   </Button>
                 )}
+                {!!scope.user_id &&
+                  !preview.enabled &&
+                  !ownRules.some((row) => row.boundary === 'opening') && (
+                    <Button
+                      type='button'
+                      variant='outline'
+                      disabled={save.isPending}
+                      onClick={() =>
+                        setConfirmation({
+                          ...rule('clear'),
+                          opening_only: true,
+                        })
+                      }
+                    >
+                      {t('Include in opening prices')}
+                    </Button>
+                  )}
                 {!!activeID && activeRatio !== undefined && (
                   <Button
                     type='button'
@@ -371,10 +399,15 @@ function SaleRuleEditor(props: {
                 {
                   id: 'ratio',
                   header: t('Ratio'),
-                  cell: (row) =>
-                    row.action === 'clear'
+                  cell: (row) => {
+                    if (row.boundary === 'opening') return t('Opening price')
+                    if (row.boundary === 'end') {
+                      return [t('Cancelled'), '#', row.source_id].join(' ')
+                    }
+                    return row.action === 'clear'
                       ? t('Cleared')
-                      : formatSaleRatio(row.ratio_scaled),
+                      : formatSaleRatio(row.ratio_scaled)
+                  },
                 },
                 {
                   id: 'at',
@@ -390,7 +423,29 @@ function SaleRuleEditor(props: {
                   id: 'state',
                   header: t('Status'),
                   cell: (row) => {
-                    if (row.effective_at > preview.at) return t('Scheduled')
+                    if (cancelled.has(row.id)) return t('Cancelled')
+                    if (row.effective_at > preview.at) {
+                      return (
+                        <>
+                          {t('Scheduled')}{' '}
+                          {!props.readOnly && (
+                            <Button
+                              type='button'
+                              variant='outline'
+                              disabled={save.isPending}
+                              onClick={() =>
+                                setConfirmation({
+                                  ...rule('clear'),
+                                  cancel_id: row.id,
+                                })
+                              }
+                            >
+                              {t('Cancel scheduled price')}
+                            </Button>
+                          )}
+                        </>
+                      )
+                    }
                     if (
                       row.id === activeID &&
                       row.ratio_scaled !== undefined &&
@@ -437,6 +492,16 @@ function SaleRuleEditor(props: {
   )
 
   function confirmationDescription() {
+    if (confirmation?.cancel_id) {
+      return [
+        t('Cancel scheduled price'),
+        model,
+        String(confirmation.cancel_id),
+      ].join(' · ')
+    }
+    if (confirmation?.opening_only) {
+      return [t('Include in opening prices'), model].join(' · ')
+    }
     const remaining = scope.user_id
       ? quote?.group_ratio_scaled
       : quote?.customer_ratio_scaled

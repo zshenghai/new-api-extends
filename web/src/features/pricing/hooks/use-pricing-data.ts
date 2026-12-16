@@ -16,44 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo } from 'react'
+import { useMemo } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
-import { requireServerSuccess } from '@/lib/server-error-message'
-import { useAuthStore } from '@/stores/auth-store'
 
-import { getPricing } from '../api'
+import { useSalePricingQuery } from './extend-sale-pricing'
 
 export function usePricingData(enabled = true, square = false) {
   const { status } = useStatus()
-  const userId = useAuthStore((state) => state.auth.user?.id)
-  const personal = square && userId !== undefined
-
-  const { data, dataUpdatedAt, isLoading, error, refetch } = useQuery({
-    queryKey: ['pricing', personal ? 'personal' : 'catalog', userId ?? null],
-    queryFn: async ({ signal }) =>
-      requireServerSuccess(await getPricing(personal, signal)),
-    staleTime: personal ? 0 : 5 * 60 * 1000,
-    gcTime: personal ? 0 : undefined,
-    refetchOnWindowFocus: personal ? 'always' : true,
-    enabled,
-  })
-  const quote =
-    personal && data?.personal_quote?.user_id === userId
-      ? data?.personal_quote
-      : undefined
-  const nextBoundary = quote?.next_boundary
-  const quotedAt = quote?.at
-  useEffect(() => {
-    if (!nextBoundary || !quotedAt) return
-    const delay = (nextBoundary - quotedAt) * 1000 + dataUpdatedAt - Date.now()
-    const timer = window.setTimeout(
-      () => void refetch(),
-      Math.min(Math.max(delay, 0), 2_147_483_647)
-    )
-    return () => window.clearTimeout(timer)
-  }, [nextBoundary, quotedAt, dataUpdatedAt, refetch])
+  const { data, isLoading, error, refetch, personal, quotedAt } =
+    useSalePricingQuery(enabled, square)
 
   // Ensure rates never reach zero to prevent division errors
   const priceRate = useMemo(
@@ -69,7 +41,6 @@ export function usePricingData(enabled = true, square = false) {
     if (!data?.data || !data?.vendors) return []
 
     const vendorMap = new Map(data.vendors.map((v) => [v.id, v]))
-    const unconfigured = new Set(quote?.unconfigured)
 
     return data.data.map((model) => {
       const vendor = model.vendor_id
@@ -82,14 +53,9 @@ export function usePricingData(enabled = true, square = false) {
         vendor_icon: vendor?.icon,
         vendor_description: vendor?.description,
         group_ratio: data.group_ratio,
-        personal_ratio:
-          quote && Object.hasOwn(quote.ratios, model.model_name)
-            ? quote.ratios[model.model_name]
-            : undefined,
-        sale_unconfigured: unconfigured.has(model.model_name),
       }
     })
-  }, [data, quote])
+  }, [data])
 
   return {
     models,
@@ -99,6 +65,7 @@ export function usePricingData(enabled = true, square = false) {
     endpointMap: data?.supported_endpoint ?? {},
     autoGroups: data?.auto_groups ?? [],
     modelOrder: data?.model_order,
+    personal,
     quotedAt,
     isLoading,
     error,

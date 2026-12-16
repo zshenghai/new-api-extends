@@ -280,26 +280,7 @@ func (t *TwoFA) ValidateTOTPAndUpdateUsage(code string) (bool, error) {
 		return false, fmt.Errorf("the account is locked, retry after %v", t.LockedUntil.Format("2006-01-02 15:04:05"))
 	}
 
-	// 验证TOTP码
-	if !common.ValidateTOTPCode(t.Secret, code) {
-		// 增加失败次数
-		if err := t.IncrementFailedAttempts(); err != nil {
-			return false, err
-		}
-		return false, nil
-	}
-
-	// 验证成功，重置失败次数并更新最后使用时间
-	now := time.Now()
-	t.FailedAttempts = 0
-	t.LockedUntil = nil
-	t.LastUsedAt = &now
-
-	if err := t.updateUsageState(); err != nil {
-		return false, err
-	}
-
-	return true, nil
+	return t.consumeTOTP(code)
 }
 
 // ValidateBackupCodeAndUpdateUsage 验证备用码并更新使用记录

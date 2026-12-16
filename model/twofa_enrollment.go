@@ -96,8 +96,8 @@ func EnableTwoFAEnrollment(identity AuthSessionIdentity, token, code string) err
 		if !hmac.Equal([]byte(payload.SecretHash), []byte(secretHash)) {
 			return ErrTwoFASetupInvalid
 		}
-		if !common.ValidateTOTPCode(pending.Secret, cleanCode) {
-			return ErrTwoFACodeInvalid
+		if err := pending.claimTOTP(tx, cleanCode, time.Now()); err != nil {
+			return err
 		}
 		if _, err := IncrementUserAuthVersionWithTx(tx, identity.UserID); err != nil {
 			return err

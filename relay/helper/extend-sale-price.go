@@ -8,6 +8,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	hosttypes "github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
 
@@ -50,4 +51,18 @@ func FreezeSalePrice(c *gin.Context, info *relaycommon.RelayInfo) error {
 	}
 	info.SaleQuote = &quote
 	return nil
+}
+
+// Only use the action name for sales pricing. Preserve the legacy billing identity when disabled.
+func MidjourneySalePrice(c *gin.Context, info *relaycommon.RelayInfo, name string) (hosttypes.PriceData, error) {
+	original := info.OriginModelName
+	info.OriginModelName = name
+	err := FreezeSalePrice(c, info)
+	if err != nil || info.SaleQuote == nil || !info.SaleQuote.Enabled {
+		info.OriginModelName = original
+	}
+	if err != nil {
+		return hosttypes.PriceData{}, err
+	}
+	return ModelPriceHelperPerCall(c, info)
 }

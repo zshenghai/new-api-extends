@@ -43,6 +43,8 @@ export type SalePreview = {
 export type SaleCommand = {
   operation_id: string
   expected_version: number
+  cancel_id?: number
+  opening_only?: boolean
   user_id?: number
   group?: string
   model?: string
@@ -89,7 +91,14 @@ export async function getSalePreview(params: {
 
 export async function getSalePolicyExample(policy: SalePolicy) {
   const { data } = await api.get<
-    Response<{ model: string; before: number; after: number } | null>
+    Response<{
+      model: string
+      before: number
+      after: number
+      customers: number
+      higher: number
+      lower: number
+    } | null>
   >('/api/sale-discounts', { params: { compare_policy: policy } })
   return requireServerSuccess(data).data
 }

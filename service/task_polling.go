@@ -798,9 +798,7 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 	if bc := task.PrivateData.BillingContext; task.Status == model.TaskStatusFailure && bc != nil && bc.SaleQuote != nil {
 		return false // refund the recorded quota, never reprice a failed sales task
 	}
-	// An adaptor returning an absolute quota is responsible for the saved
-	// BillingContext.GroupRatio. Current native adaptors return zero and the
-	// plugin adaptor supplies facts; neither recomputes a sales multiplier.
+	// 优先让 adaptor 决定最终额度。
 	if actualQuota := adaptor.AdjustBillingOnComplete(task, taskResult); actualQuota > 0 {
 		RecalculateTaskQuota(ctx, task, actualQuota, common.NewMessage("Adjusted by the channel adaptor"))
 		return true

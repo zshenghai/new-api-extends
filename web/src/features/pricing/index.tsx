@@ -33,7 +33,7 @@ import {
   ModelCardGrid,
   ModelDetailsDrawer,
 } from './components'
-import { QuoteTime } from './components/personal-quote'
+import { QuoteTime } from './components/extend-personal-quote'
 import { EXCLUDED_GROUPS, VIEW_MODES } from './constants'
 import { useFilters } from './hooks/use-filters'
 import { usePricingData } from './hooks/use-pricing-data'
@@ -55,6 +55,7 @@ export function Pricing() {
     isLoading,
     priceRate,
     usdExchangeRate,
+    personal,
     quotedAt,
     error,
     refetch,
@@ -92,9 +93,9 @@ export function Pricing() {
   const handleModelClick = useCallback(
     (modelName: string) => {
       setSelectedModelName(modelName)
-      if (quotedAt) void refetch()
+      if (personal) void refetch()
     },
-    [quotedAt, refetch]
+    [personal, refetch]
   )
 
   const selectedModel = useMemo(

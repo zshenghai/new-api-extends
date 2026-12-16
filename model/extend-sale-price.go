@@ -185,13 +185,34 @@ func selectSaleQuote(modelName string, at int64, activation, policy, group, cust
 	return q
 }
 
+// Markers and revoked versions must not hide the preceding active price.
+// Future versions are returned to schedule the next refresh.
+const activeSaleVersions = `boundary IS NULL
+AND NOT EXISTS (SELECT 1 FROM fork_sale_prices revoked
+ WHERE revoked.record_kind=fork_sale_prices.record_kind AND revoked.scope_key=fork_sale_prices.scope_key
+ AND revoked.model_key=fork_sale_prices.model_key AND revoked.source_id=fork_sale_prices.id)
+AND (effective_at > ? OR NOT EXISTS (SELECT 1 FROM fork_sale_prices newer
+ WHERE newer.record_kind=fork_sale_prices.record_kind AND newer.scope_key=fork_sale_prices.scope_key
+ AND newer.model_key=fork_sale_prices.model_key AND newer.effective_at > fork_sale_prices.effective_at
+ AND newer.effective_at <= ? AND newer.boundary IS NULL
+ AND NOT EXISTS (SELECT 1 FROM fork_sale_prices revoked WHERE revoked.record_kind=newer.record_kind
+ AND revoked.scope_key=newer.scope_key AND revoked.model_key=newer.model_key AND revoked.source_id=newer.id)))`
+
 // readSaleQuotes reads group, policy and rule versions from one database snapshot.
 // Passing a historical group bypasses the current user's row for history replay.
 func readSaleQuotes(tx *gorm.DB, id int, historicalGroup *string, models []string, at int64, preview bool) (SaleQuotes, error) {
 	out := SaleQuotes{At: at, Quotes: make(map[string]SaleQuote, len(models))}
+	if err := tx.Where("record_kind = ? AND effective_at <= ?", saleActivation, at).Order("effective_at DESC, id DESC").Limit(1).Find(&out.Activation).Error; err != nil {
+		return out, err
+	}
+	out.Enabled = out.Activation.Action != nil && *out.Activation.Action == "enable"
 	if historicalGroup != nil {
 		out.Group = *historicalGroup
-	} else if id > 0 {
+	}
+	if !out.Enabled && !preview {
+		return out, nil
+	}
+	if historicalGroup == nil && id > 0 {
 		var user User
 		if err := tx.Select("id", "group").First(&user, id).Error; err != nil {
 			return out, err
@@ -201,20 +222,13 @@ func readSaleQuotes(tx *gorm.DB, id int, historicalGroup *string, models []strin
 			out.Group = SaleDefaultRoute
 		}
 	}
-	for _, row := range []*ForkSalePrice{&out.Policy, &out.Activation} {
-		kind := salePolicy
-		if row == &out.Activation {
-			kind = saleActivation
-		}
-		if err := tx.Where("record_kind = ? AND effective_at <= ?", kind, at).Order("effective_at DESC, id DESC").Limit(1).Find(row).Error; err != nil {
-			return out, err
-		}
+	if err := tx.Where("record_kind = ? AND effective_at <= ?", salePolicy, at).Order("effective_at DESC, id DESC").Limit(1).Find(&out.Policy).Error; err != nil {
+		return out, err
 	}
 	if out.Policy.Policy == nil {
 		return out, errors.New("missing sales pricing policy")
 	}
-	out.Enabled = out.Activation.Action != nil && *out.Activation.Action == "enable"
-	if (!out.Enabled && !preview) || len(models) == 0 {
+	if len(models) == 0 {
 		return out, nil
 	}
 	groupScope, userScope := saleScope(saleGroupRule, 0, out.Group), saleScope(saleUserRule, id, "")
@@ -233,10 +247,7 @@ func readSaleQuotes(tx *gorm.DB, id int, historicalGroup *string, models []strin
 	for page := range slices.Chunk(keys, 400) {
 		var batch []ForkSalePrice
 		if err := tx.Where("record_kind IN ? AND scope_key IN ? AND model_key IN ?", saleRuleKinds, []string{groupScope, userScope}, page).
-			Where(`effective_at > ? OR NOT EXISTS (SELECT 1 FROM fork_sale_prices newer
-				WHERE newer.record_kind = fork_sale_prices.record_kind AND newer.scope_key = fork_sale_prices.scope_key
-				AND newer.model_key = fork_sale_prices.model_key AND newer.effective_at > fork_sale_prices.effective_at
-				AND newer.effective_at <= ?)`, at, at).
+			Where(activeSaleVersions, at, at).
 			Order("effective_at DESC, id DESC").Find(&batch).Error; err != nil {
 			return out, err
 		}
@@ -250,7 +261,7 @@ func readSaleQuotes(tx *gorm.DB, id int, historicalGroup *string, models []strin
 		}
 		switch row.RecordKind {
 		case saleGroupRule:
-			if row.GroupName == nil || *row.GroupName != out.Group {
+			if out.Group == SaleDefaultRoute || row.GroupName == nil || *row.GroupName != out.Group {
 				continue
 			}
 		case saleUserRule:

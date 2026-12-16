@@ -107,10 +107,10 @@ import type {
   TokenUnit,
 } from '../types'
 import { DynamicPricingBreakdown } from './dynamic-pricing-breakdown'
+import { PersonalRatio, QuoteTime } from './extend-personal-quote'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelDetailsApi } from './model-details-api'
 import { ModelDetailsPerformance } from './model-details-performance'
-import { PersonalRatio, QuoteTime } from './personal-quote'
 
 // ----------------------------------------------------------------------------
 // Local UI helpers
@@ -1392,6 +1392,15 @@ function ProviderGroupPricingSection(
     )
   }
 
+  const displayRatios =
+    props.model.personal_ratio === undefined
+      ? props.groupRatio
+      : Object.fromEntries(
+          availableGroups.map((group) => [
+            group,
+            props.model.personal_ratio ?? 1,
+          ])
+        )
   const renderGroupPrice = (group: string, type: PriceType) =>
     formatGroupPrice(
       props.model,
@@ -1401,7 +1410,7 @@ function ProviderGroupPricingSection(
       showRechargePrice,
       props.priceRate,
       props.usdExchangeRate,
-      props.groupRatio
+      displayRatios
     )
   const renderFixedGroupPrice = (group: string) =>
     formatFixedPrice(
@@ -1410,7 +1419,7 @@ function ProviderGroupPricingSection(
       showRechargePrice,
       props.priceRate,
       props.usdExchangeRate,
-      props.groupRatio
+      displayRatios
     )
 
   return (

@@ -203,9 +203,7 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 		return service.MidjourneyErrorWrapper(constant.MjRequestError, "sour_base64_and_target_base64_is_required")
 	}
 	modelName := service.CovertMjpActionToModelName(constant.MjActionSwapFace)
-	info.OriginModelName = modelName
-
-	priceData, err := helper.ModelPriceHelperPerCall(c, info)
+	priceData, err := helper.MidjourneySalePrice(c, info, modelName)
 	if err != nil {
 		return &dto.MidjourneyResponse{
 			Code:        4,
@@ -527,9 +525,7 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 	fullRequestURL := fmt.Sprintf("%s%s", baseURL, requestURL)
 
 	modelName := service.CovertMjpActionToModelName(midjRequest.Action)
-	relayInfo.OriginModelName = modelName
-
-	priceData, err := helper.ModelPriceHelperPerCall(c, relayInfo)
+	priceData, err := helper.MidjourneySalePrice(c, relayInfo, modelName)
 	if err != nil {
 		return &dto.MidjourneyResponse{
 			Code:        4,

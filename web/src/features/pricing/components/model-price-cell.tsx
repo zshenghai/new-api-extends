@@ -35,7 +35,7 @@ import { withBasePricing } from '../lib/plugin-pricing'
 import { formatPrice, formatRequestPrice } from '../lib/price'
 import { taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, TokenUnit } from '../types'
-import { PersonalRatio } from './personal-quote'
+import { PersonalRatio } from './extend-personal-quote'
 
 export type ModelPriceCellOptions = {
   tokenUnit?: TokenUnit

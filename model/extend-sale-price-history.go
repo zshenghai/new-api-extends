@@ -36,6 +36,17 @@ type saleBoundary struct {
 // ProcessSaleHistory commits one page. A short writer barrier seals the
 // processed seconds; the history transaction locks only the cursor row.
 func ProcessSaleHistory(ctx context.Context) (bool, error) {
+	// No history or cursor writes are needed before the first activation.
+	var activation ForkSalePrice
+	if err := DB.WithContext(ctx).Select("id", "action", "effective_at").Where("record_kind = ?", saleActivation).Order("effective_at DESC, id DESC").Limit(1).Find(&activation).Error; err != nil || activation.ID == 0 {
+		return false, err
+	}
+	if activation.Action != nil && *activation.Action == "disable" {
+		cursor, err := readSaleCursor(DB.WithContext(ctx))
+		if err != nil || cursor.Through >= *activation.EffectiveAt {
+			return false, err
+		}
+	}
 	var cutoff int64
 	if err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockSaleState(tx, saleControl); err != nil {
@@ -119,6 +130,7 @@ func replaySaleBoundary(tx *gorm.DB, cursor *saleHistoryCursor) error {
 	var facts []ForkSalePrice
 	if !opening {
 		if err := tx.Where("(record_kind IN ? AND effective_at = ?) OR (record_kind IN ? AND ends_at = ?)", saleStartKinds, at, saleRuleKinds, at).
+			Where("(boundary IS NULL OR record_kind = ?) AND NOT EXISTS (SELECT 1 FROM fork_sale_prices revoked WHERE revoked.record_kind=fork_sale_prices.record_kind AND revoked.scope_key=fork_sale_prices.scope_key AND revoked.model_key=fork_sale_prices.model_key AND revoked.source_id=fork_sale_prices.id)", saleMembership).
 			Order("id DESC").Find(&facts).Error; err != nil {
 			return err
 		}
@@ -171,7 +183,7 @@ func replayCustomerSaleBoundary(tx *gorm.DB, id int, at int64, opening bool, act
 			return err
 		}
 	}
-	if after.GroupName == nil {
+	if after.GroupName == nil || (after.Boundary != nil && *after.Boundary == "end") {
 		return nil
 	}
 	newGroup := *after.GroupName
@@ -182,6 +194,7 @@ func replayCustomerSaleBoundary(tx *gorm.DB, id int, at int64, opening bool, act
 	scopes := []string{saleScope(saleGroupRule, 0, oldGroup), saleScope(saleGroupRule, 0, newGroup), saleScope(saleUserRule, id, "")}
 	var policy, membership *ForkSalePrice
 	direct := make(map[string]saleBoundary)
+	byID := make(map[int64]ForkSalePrice)
 	for _, fact := range facts {
 		switch fact.RecordKind {
 		case salePolicy:
@@ -192,6 +205,7 @@ func replayCustomerSaleBoundary(tx *gorm.DB, id int, at int64, opening bool, act
 			}
 		case saleUserRule, saleGroupRule:
 			if slices.Contains(scopes, *fact.ScopeKey) {
+				byID[fact.ID] = fact
 				name := *fact.OriginModelName
 				if _, found := direct[name]; !found {
 					kind := "start"
@@ -203,6 +217,10 @@ func replayCustomerSaleBoundary(tx *gorm.DB, id int, at int64, opening bool, act
 			}
 		}
 	}
+	if before.ID == 0 && membership != nil {
+		opening = true
+		activation = *membership
+	}
 	if opening || membership != nil || policy != nil {
 		search := scopes
 		if !opening && membership == nil {
@@ -210,7 +228,7 @@ func replayCustomerSaleBoundary(tx *gorm.DB, id int, at int64, opening bool, act
 		}
 		var names []string
 		// Do not SELECT DISTINCT on a potentially case-insensitive MySQL column.
-		if err := tx.Model(&ForkSalePrice{}).Where("record_kind IN ? AND scope_key IN ? AND effective_at <= ?", saleRuleKinds, search, at).
+		if err := tx.Model(&ForkSalePrice{}).Where("record_kind IN ? AND scope_key IN ? AND effective_at <= ?", saleRuleKinds, search, at).Where("boundary IS NULL OR boundary = ?", "opening").
 			Pluck("origin_model_name", &names).Error; err != nil {
 			return err
 		}
@@ -228,9 +246,13 @@ func replayCustomerSaleBoundary(tx *gorm.DB, id int, at int64, opening bool, act
 	}
 	names := slices.Sorted(maps.Keys(direct))
 	for page := range slices.Chunk(names, 200) {
-		old, err := readSaleQuotes(tx, id, &oldGroup, page, at-1, true)
-		if err != nil {
-			return err
+		var old SaleQuotes
+		if !opening {
+			previous, err := readSaleQuotes(tx, id, &oldGroup, page, at-1, true)
+			if err != nil {
+				return err
+			}
+			old = previous
 		}
 		current, err := readSaleQuotes(tx, id, &newGroup, page, at, true)
 		if err != nil {
@@ -239,6 +261,18 @@ func replayCustomerSaleBoundary(tx *gorm.DB, id int, at int64, opening bool, act
 		for _, name := range page {
 			previous, next := old.Quotes[name], current.Quotes[name]
 			boundary := direct[name]
+			// Same-second events can have different operators. Prefer the rule that actually changed the price.
+			if !opening {
+				if fact, ok := byID[next.MatchedRuleID]; ok && *fact.EffectiveAt == at {
+					boundary = saleBoundary{fact, "start"}
+				} else if fact, ok := byID[previous.MatchedRuleID]; ok && fact.EndsAt != nil && *fact.EndsAt == at {
+					boundary = saleBoundary{fact, "end"}
+				} else if membership != nil && oldGroup != newGroup && next.MatchedRuleID == next.GroupRuleID {
+					boundary = saleBoundary{*membership, "start"}
+				} else if policy != nil && next.CustomerRatio != nil && next.GroupRatio != nil && previous.GroupRuleID == next.GroupRuleID && previous.CustomerRuleID == next.CustomerRuleID {
+					boundary = saleBoundary{*policy, "start"}
+				}
+			}
 			var oldRatio *int64
 			if !opening {
 				if previous.RatioScaled == next.RatioScaled || before.ID == 0 {

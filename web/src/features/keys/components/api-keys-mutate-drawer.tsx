@@ -80,6 +80,8 @@ import {
   getTokenAutoGroups,
 } from '../api'
 import { ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
+import { ExistingKeyRoute } from '../extend-default-route'
+import { getDefaultRouteModels } from '../extend-route-api'
 import {
   getApiKeyFormSchema,
   type ApiKeyFormValues,
@@ -157,7 +159,10 @@ export function ApiKeysMutateDrawer({
   const modelGroup = fixedRoute && !isUpdate ? 'default' : undefined
   const { data: modelsData } = useQuery({
     queryKey: modelGroup ? ['user-models', modelGroup] : ['user-models'],
-    queryFn: async () => requireServerSuccess(await getUserModels(modelGroup)),
+    queryFn: async () =>
+      requireServerSuccess(
+        await (modelGroup ? getDefaultRouteModels() : getUserModels())
+      ),
     enabled: open && autoGroupsFetched,
     staleTime: 0,
   })
@@ -422,16 +427,7 @@ export function ApiKeysMutateDrawer({
               />
 
               {fixedRoute && isUpdate && apiKeyData?.data && (
-                <p className='text-muted-foreground text-sm'>
-                  {t('Existing route')}:{' '}
-                  {apiKeyData.data.group || t('Inherit user group')}
-                  {apiKeyData.data.auto_groups?.length
-                    ? ` · ${apiKeyData.data.auto_groups.join(' → ')}`
-                    : ''}
-                  {apiKeyData.data.cross_group_retry
-                    ? ` · ${t('Cross-group retry')}`
-                    : ''}
-                </p>
+                <ExistingKeyRoute token={apiKeyData.data} />
               )}
               {!fixedRoute && (
                 <FormField

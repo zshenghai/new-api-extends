@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -35,13 +34,7 @@ func (input *tokenAutoGroupsInput) UnmarshalJSON(data []byte) error {
 
 type tokenRequest struct {
 	model.Token
-	AutoGroups         tokenAutoGroupsInput `json:"auto_groups"`
-	ModelLimitsEnabled *bool                `json:"model_limits_enabled"`
-	ModelLimits        *string              `json:"model_limits"`
-	ExpiredTime        *int64               `json:"expired_time"`
-	RemainQuota        *int                 `json:"remain_quota"`
-	UnlimitedQuota     *bool                `json:"unlimited_quota"`
-	AllowIPsInput      json.RawMessage      `json:"allow_ips"`
+	AutoGroups tokenAutoGroupsInput `json:"auto_groups"`
 	// 指针区分“未传”和显式 false：新建时未传即开启，更新时未传则保留原值。
 	AllowUserQuotaQuery *bool `json:"allow_user_quota_query"`
 }
@@ -317,27 +310,6 @@ func AddToken(c *gin.Context) {
 		return
 	}
 	token := request.Token
-	if len(request.AllowIPsInput) > 0 {
-		if err := common.Unmarshal(request.AllowIPsInput, &token.AllowIps); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-	}
-	if request.ModelLimitsEnabled != nil {
-		token.ModelLimitsEnabled = *request.ModelLimitsEnabled
-	}
-	if request.ModelLimits != nil {
-		token.ModelLimits = *request.ModelLimits
-	}
-	if request.ExpiredTime != nil {
-		token.ExpiredTime = *request.ExpiredTime
-	}
-	if request.RemainQuota != nil {
-		token.RemainQuota = *request.RemainQuota
-	}
-	if request.UnlimitedQuota != nil {
-		token.UnlimitedQuota = *request.UnlimitedQuota
-	}
 	if len(token.Name) > 50 {
 		common.ApiErrorT(c, "Token name is too long")
 		return
@@ -367,17 +339,8 @@ func AddToken(c *gin.Context) {
 		common.ApiErrorT(c, "Maximum number of tokens reached ({{max}})", map[string]any{"max": maxTokens})
 		return
 	}
-	fixedRoute, err := model.SalePricingEnabled(c.Request.Context())
-	if err != nil {
-		salePricingError(c, err)
+	if !applyNewKeyRoute(c, &token, &request) {
 		return
-	}
-	if fixedRoute {
-		if (token.Group != "" && token.Group != model.SaleDefaultRoute) || token.CrossGroupRetry || len(request.AutoGroups.Groups) != 0 {
-			common.ApiErrorT(c, "New API keys must use the default route")
-			return
-		}
-		token.Group = model.SaleDefaultRoute
 	}
 	if token.Group == "auto" {
 		if !setTokenAutoGroups(c, &token, request.AutoGroups.Groups) {
@@ -449,7 +412,18 @@ func UpdateToken(c *gin.Context) {
 	userId := c.GetInt("id")
 	statusOnly := c.Query("status_only")
 	request := tokenRequest{}
-	err := c.ShouldBindJSON(&request)
+	fixedRoute, err := model.SalePricingEnabled(c.Request.Context())
+	if err != nil {
+		salePricingError(c, err)
+		return
+	}
+	var edit saleTokenEdit
+	if fixedRoute {
+		err = c.ShouldBindJSON(&edit)
+		request = edit.tokenRequest
+	} else {
+		err = c.ShouldBindJSON(&request)
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -462,6 +436,17 @@ func UpdateToken(c *gin.Context) {
 	if len(token.Name) > 50 {
 		common.ApiErrorT(c, "Token name is too long")
 		return
+	}
+	if !token.UnlimitedQuota {
+		if token.RemainQuota < 0 {
+			common.ApiErrorT(c, "Quota value cannot be negative")
+			return
+		}
+		maxQuotaValue := maxTokenQuota()
+		if token.RemainQuota > maxQuotaValue {
+			common.ApiErrorT(c, "Quota value exceeds valid range, maximum is {{max}}", map[string]any{"max": logger.FormatQuota(maxQuotaValue)})
+			return
+		}
 	}
 	cleanToken, err := model.GetTokenByIds(token.Id, userId)
 	if err != nil {
@@ -480,72 +465,45 @@ func UpdateToken(c *gin.Context) {
 			return
 		}
 	}
-	fields := []string{"status"}
-	if statusOnly != "" {
+	if fixedRoute {
+		fields := []string{"status"}
+		if statusOnly != "" {
+			cleanToken.Status = token.Status
+		} else {
+			var ok bool
+			if fields, ok = edit.apply(c, cleanToken); !ok {
+				return
+			}
+		}
+		err = cleanToken.UpdateSaleKeyFields(fields)
+	} else if statusOnly != "" {
 		cleanToken.Status = token.Status
 	} else {
-		fields = []string{"name"}
 		// If you add more fields, please also update token.Update()
 		cleanToken.Name = token.Name
-		if request.ExpiredTime != nil {
-			cleanToken.ExpiredTime = *request.ExpiredTime
-			fields = append(fields, "expired_time")
-		}
-		if request.RemainQuota != nil {
-			cleanToken.RemainQuota = *request.RemainQuota
-			fields = append(fields, "remain_quota")
-		}
-		if request.UnlimitedQuota != nil {
-			cleanToken.UnlimitedQuota = *request.UnlimitedQuota
-			fields = append(fields, "unlimited_quota")
-		}
-		if request.ModelLimitsEnabled != nil {
-			cleanToken.ModelLimitsEnabled = *request.ModelLimitsEnabled
-			fields = append(fields, "model_limits_enabled")
-		}
-		if request.ModelLimits != nil {
-			cleanToken.ModelLimits = *request.ModelLimits
-			fields = append(fields, "model_limits")
-		}
-		if !cleanToken.UnlimitedQuota && (request.RemainQuota != nil || request.UnlimitedQuota != nil) {
-			if cleanToken.RemainQuota < 0 {
-				common.ApiErrorT(c, "Quota value cannot be negative")
-				return
-			}
-			if maxQuotaValue := maxTokenQuota(); cleanToken.RemainQuota > maxQuotaValue {
-				common.ApiErrorT(c, "Quota value exceeds valid range, maximum is {{max}}", map[string]any{"max": logger.FormatQuota(maxQuotaValue)})
-				return
-			}
-		}
-		if len(request.AllowIPsInput) > 0 {
-			fields = append(fields, "allow_ips")
-			if err := common.Unmarshal(request.AllowIPsInput, &cleanToken.AllowIps); err != nil {
-				common.ApiError(c, err)
-				return
-			}
-		}
+		cleanToken.ExpiredTime = token.ExpiredTime
+		cleanToken.RemainQuota = token.RemainQuota
+		cleanToken.UnlimitedQuota = token.UnlimitedQuota
+		cleanToken.ModelLimitsEnabled = token.ModelLimitsEnabled
+		cleanToken.ModelLimits = token.ModelLimits
+		cleanToken.AllowIps = token.AllowIps
 		if request.AllowUserQuotaQuery != nil {
 			cleanToken.AllowUserQuotaQuery = *request.AllowUserQuotaQuery
-			fields = append(fields, "allow_user_quota_query")
 		}
-		fixedRoute, err := model.SalePricingEnabled(c.Request.Context())
-		if err != nil {
-			salePricingError(c, err)
-			return
-		}
-		if !fixedRoute {
-			fields = append(fields, "group", "cross_group_retry", "auto_groups")
-			cleanToken.Group = token.Group
-			cleanToken.CrossGroupRetry = token.CrossGroupRetry
-			if token.Group != "auto" {
-				cleanToken.CrossGroupRetry = false
-				_ = cleanToken.SetAutoGroups(nil)
-			} else if request.AutoGroups.Set && !setTokenAutoGroups(c, cleanToken, request.AutoGroups.Groups) {
+		cleanToken.Group = token.Group
+		cleanToken.CrossGroupRetry = token.CrossGroupRetry
+		if token.Group != "auto" {
+			cleanToken.CrossGroupRetry = false
+			_ = cleanToken.SetAutoGroups(nil)
+		} else if request.AutoGroups.Set {
+			if !setTokenAutoGroups(c, cleanToken, request.AutoGroups.Groups) {
 				return
 			}
 		}
 	}
-	err = cleanToken.Update(fields...)
+	if !fixedRoute {
+		err = cleanToken.Update()
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return

@@ -394,36 +394,47 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 		return false
 	}
 
+	if bc := task.PrivateData.BillingContext; bc != nil && bc.SaleQuote != nil && bc.SaleQuote.Enabled {
+		if bc.ModelRatio <= 0 {
+			return false
+		}
+		return settleTaskTokenRatios(ctx, task, totalTokens, bc.ModelRatio, bc.SaleQuote.Ratio())
+	}
 	modelName := taskModelName(task)
 
-	bc := task.PrivateData.BillingContext
-	var modelRatio, finalGroupRatio float64
-	if bc != nil && bc.SaleQuote != nil && bc.SaleQuote.Enabled {
-		modelRatio, finalGroupRatio = bc.ModelRatio, bc.SaleQuote.Ratio()
-	} else {
-		var configured bool
-		modelRatio, configured, _ = ratio_setting.GetModelRatio(modelName)
-		if !configured || modelRatio <= 0 {
-			return false
-		}
-		group := task.Group
-		if group == "" {
-			if user, err := model.GetUserById(task.UserId, false); err == nil {
-				group = user.Group
-			}
-		}
-		if group == "" {
-			return false
-		}
-		finalGroupRatio = ratio_setting.GetGroupRatio(group)
-		if ratio, ok := ratio_setting.GetGroupGroupRatio(group, group); ok {
-			finalGroupRatio = ratio
-		}
-	}
-	if modelRatio <= 0 {
+	// 获取模型价格和倍率
+	modelRatio, hasRatioSetting, _ := ratio_setting.GetModelRatio(modelName)
+	// 只有配置了倍率(非固定价格)时才按 token 重新计费
+	if !hasRatioSetting || modelRatio <= 0 {
 		return false
 	}
 
+	// 获取用户和组的倍率信息
+	group := task.Group
+	if group == "" {
+		user, err := model.GetUserById(task.UserId, false)
+		if err == nil {
+			group = user.Group
+		}
+	}
+	if group == "" {
+		return false
+	}
+
+	groupRatio := ratio_setting.GetGroupRatio(group)
+	userGroupRatio, hasUserGroupRatio := ratio_setting.GetGroupGroupRatio(group, group)
+
+	var finalGroupRatio float64
+	if hasUserGroupRatio {
+		finalGroupRatio = userGroupRatio
+	} else {
+		finalGroupRatio = groupRatio
+	}
+
+	return settleTaskTokenRatios(ctx, task, totalTokens, modelRatio, finalGroupRatio)
+}
+
+func settleTaskTokenRatios(ctx context.Context, task *model.Task, totalTokens int, modelRatio, finalGroupRatio float64) bool {
 	// 计算 OtherRatios 乘积（视频折扣、时长等）
 	otherMultiplier := 1.0
 	if priceData := taskBillingContextPriceData(task.PrivateData.BillingContext); priceData != nil {

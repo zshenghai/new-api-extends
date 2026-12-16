@@ -45,7 +45,6 @@ const (
 	VerificationScopeAdminUserPasskeyReset = "admin.user.passkey.reset"
 	VerificationScopeAdminUserTwoFADisable = "admin.user.2fa.disable"
 	VerificationScopeAdminUserBindingClear = "admin.user.binding.clear"
-	VerificationScopeAdminSalesPricing     = "admin.sales_pricing.update"
 	verificationScopeAdminUserPrefix       = "admin.user."
 )
 
@@ -102,11 +101,6 @@ type AdminUserBindingContext struct {
 
 type AdminUserCreateContext struct {
 	Role int `json:"role"`
-}
-
-type AdminSalesPricingContext struct {
-	Change          string `json:"change"`
-	ExpectedVersion int64  `json:"expected_version"`
 }
 
 // AccessTokenGenerateContext binds a creation proof to the exact grant. Scopes
@@ -233,14 +227,9 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 		}
 		normalized = context
 	case VerificationScopeAdminSalesPricing:
-		var context AdminSalesPricingContext
-		if len(fields) != 2 || common.GetJsonType(fields["expected_version"]) != "number" || common.Unmarshal(operation.Context, &context) != nil || context.ExpectedVersion < 0 {
-			return VerificationBinding{}, ErrVerificationContextInvalid
-		}
-		switch context.Change {
-		case "enable", "disable", model.SaleMinRatio, model.SaleCustomerFirst:
-		default:
-			return VerificationBinding{}, ErrVerificationContextInvalid
+		context, err := salesVerificationContext(operation, fields)
+		if err != nil {
+			return VerificationBinding{}, err
 		}
 		normalized = context
 	case VerificationScopeAccessTokenGenerate:

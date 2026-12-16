@@ -19,6 +19,15 @@ import (
 	"gorm.io/gorm"
 )
 
+// Register only the fork's audit action. Never override a future upstream definition.
+func init() {
+	const action = "sale_pricing.update"
+	if _, exists := auditContentTemplates[action]; exists {
+		panic("duplicate sales audit action")
+	}
+	auditContentTemplates[action] = "Changed sales pricing configuration"
+}
+
 func salePricingError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, model.ErrSaleInput):
@@ -71,7 +80,7 @@ func GetSalePricing(c *gin.Context) {
 	}
 	var groups []string
 	for group := range ratio_setting.GetGroupRatioCopy() {
-		if group != "auto" {
+		if group != "auto" && group != model.SaleDefaultRoute {
 			groups = append(groups, group)
 		}
 	}
@@ -193,4 +202,31 @@ func GetSalePriceHistory(c *gin.Context) {
 	page.SetItems(rows)
 	page.SetTotal(int(total))
 	common.ApiSuccess(c, gin.H{"page": page, "processed_through": processed})
+}
+
+func attachPersonalQuote(c *gin.Context, pricing []model.Pricing, response gin.H) bool {
+	if id := c.GetInt("id"); id > 0 && c.Query("view") == "personal" {
+		names := make([]string, 0, len(pricing))
+		unconfigured := make([]string, 0)
+		for _, item := range pricing {
+			if !helper.HasConfiguredSaleBasePrice(item) {
+				unconfigured = append(unconfigured, item.ModelName)
+				continue
+			}
+			names = append(names, item.ModelName)
+		}
+		quotes, err := model.CurrentSaleQuotes(c.Request.Context(), id, names)
+		if err != nil {
+			salePricingError(c, err)
+			return false
+		}
+		if quotes.Enabled {
+			ratios := make(map[string]float64, len(names))
+			for name, quote := range quotes.Quotes {
+				ratios[name] = quote.Ratio()
+			}
+			response["personal_quote"] = gin.H{"user_id": id, "at": quotes.At, "next_boundary": quotes.NextBoundary, "ratios": ratios, "unconfigured": unconfigured}
+		}
+	}
+	return true
 }

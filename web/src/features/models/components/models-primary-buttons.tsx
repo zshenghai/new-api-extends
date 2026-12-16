@@ -29,8 +29,8 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { SalePricingSettings } from '@/features/extend-sale-discounts/extend-sale-pricing-settings'
 import { useCanEditModelPricing } from '@/features/model-pricing/api'
-import { SalePricingSettings } from '@/features/sale-discounts/sale-pricing-settings'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 

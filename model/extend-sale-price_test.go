@@ -71,6 +71,9 @@ func TestSalePriceRulesAndHistory(t *testing.T) {
 	require.NoError(t, err)
 	// Put the expiration at a UTC day boundary without waiting for wall time.
 	start := (now/86400+2)*86400 - 3
+	_, err = SaveSaleCommand(ctx, SaleCommand{OperationID: "invalid-default", Group: "default", Action: "set", Model: modelName, Ratio: "0.4"}, 99, common.RoleAdminUser, nil)
+	require.ErrorIs(t, err, ErrSaleInput)
+	save(SaleCommand{OperationID: "register-list-price", UserID: specialUser.Id, Model: "full", Action: "clear", OpeningOnly: true})
 	initial := saleKey("test-enable", now)
 	require.NoError(t, db.Create(&ForkSalePrice{RecordKind: saleActivation, RecordKey: initial, Action: new("enable"),
 		OperationID: &initial, EffectiveAt: new(start + 1), CreatedAt: now}).Error)
@@ -117,6 +120,12 @@ func TestSalePriceRulesAndHistory(t *testing.T) {
 		}
 	}
 	require.NoError(t, replayThrough(start+2))
+	openingRows, _, _, err := ListSaleChanges(ctx, specialUser.Id, common.RoleAdminUser, "full", 0, 0, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, openingRows, 1)
+	assert.Equal(t, SaleRatioOne, *openingRows[0].RatioScaled)
+	assert.Nil(t, openingRows[0].OldRatioScaled)
+	assert.Nil(t, openingRows[0].MatchedRuleID)
 	// Two workers resume the same persisted history after the cross-day expiry.
 	var wait sync.WaitGroup
 	results := make(chan error, 2)
@@ -207,4 +216,58 @@ func TestSalePriceRulesAndHistory(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, want, quotes.Quotes[modelName].RatioScaled)
 	}
+
+	// Cancelling one scheduled version leaves both the current and later rule intact.
+	first := save(SaleCommand{OperationID: "active", Group: "vip", Model: "scheduled", Action: "set", Ratio: "0.8", EffectiveAt: start + 13})
+	future := save(SaleCommand{OperationID: "future", Group: "vip", Model: "scheduled", Action: "set", Ratio: "0.4", EffectiveAt: start + 14, ExpectedVersion: first.ID})
+	later := save(SaleCommand{OperationID: "later", Group: "vip", Model: "scheduled", Action: "set", Ratio: "0.6", EffectiveAt: start + 16, ExpectedVersion: future.ID})
+	cancel := SaleCommand{OperationID: "cancel-future", Group: "vip", Model: "scheduled", Action: "clear", CancelID: future.ID, ExpectedVersion: later.ID}
+	cancelled := save(cancel)
+	assert.Equal(t, cancelled.ID, save(cancel).ID)
+	cancel.ExpectedVersion = cancelled.ID
+	cancel.OperationID = "second-cancel"
+	_, err = SaveSaleCommand(ctx, cancel, 99, common.RoleAdminUser, nil)
+	require.ErrorIs(t, err, ErrSaleConflict)
+	for i, want := range []int64{first.ID, first.ID, first.ID, later.ID} {
+		q, err := readSaleQuotes(db, groupUser.Id, nil, []string{"scheduled"}, start+13+int64(i), false)
+		require.NoError(t, err)
+		assert.Equal(t, want, q.Quotes["scheduled"].MatchedRuleID)
+	}
+	// The later inserted personal rule does not cause the actual change.
+	policyAt := start + 17
+	key := saleKey("min-policy", policyAt)
+	require.NoError(t, db.Create(&ForkSalePrice{RecordKind: salePolicy, RecordKey: key, Policy: new(SaleMinRatio), OperationID: &key, EffectiveAt: &policyAt, CreatedAt: now}).Error)
+	winner := save(SaleCommand{OperationID: "winner", Group: "vip", Model: "tie", Action: "set", Ratio: "0.6", EffectiveAt: start + 18})
+	_, err = SaveSaleCommand(ctx, SaleCommand{OperationID: "ignored", UserID: specialUser.Id, Model: "tie", Action: "set", Ratio: "0.8", EffectiveAt: start + 18}, 98, common.RoleAdminUser, nil)
+	require.NoError(t, err)
+	require.NoError(t, replayThrough(start+18))
+	changes, _, _, err := ListSaleChanges(ctx, specialUser.Id, common.RoleAdminUser, "tie", 0, 0, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, changes, 1)
+	assert.Equal(t, winner.ID, *changes[0].SourceID)
+	assert.Equal(t, 99, *changes[0].OperatorID)
+	changes, _, _, err = ListSaleChanges(ctx, groupUser.Id, common.RoleAdminUser, "scheduled", 0, 0, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, changes, 2)
+	assert.Equal(t, later.ID, *changes[0].SourceID)
+
+	// A late joiner gets the effective group price even without a request.
+	joined := User{Username: "joined", Group: "vip", AffCode: "joining"}
+	require.NoError(t, db.Create(&joined).Error)
+	require.NoError(t, insertSaleMembership(db, joined.Id, "", "vip", 0, start+19, saleKey("join", joined.Id)))
+	require.NoError(t, insertSaleMembership(db, joined.Id, "vip", "", saleDeparture, start+20, saleKey("leave", joined.Id)))
+	save(SaleCommand{OperationID: "after-departure", Group: "vip", Model: "tie", Action: "set", Ratio: "0.5", EffectiveAt: start + 21, ExpectedVersion: winner.ID})
+	require.NoError(t, replayThrough(start+21))
+	changes, _, _, err = ListSaleChanges(ctx, joined.Id, common.RoleAdminUser, "tie", 0, 0, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, changes, 1)
+	assert.Equal(t, "opening", *changes[0].Boundary)
+	assert.Nil(t, changes[0].OldRatioScaled)
+	assert.EqualValues(t, 600_000_000_000, *changes[0].RatioScaled)
+	require.NoError(t, db.Delete(&joined).Error)
+	_, err = SaveSaleCommand(ctx, SaleCommand{OperationID: "deleted-customer", UserID: joined.Id, Model: "tie", Action: "set", Ratio: "0.4"}, 99, common.RoleAdminUser, nil)
+	require.ErrorIs(t, err, ErrSaleForbidden)
+	changes, _, _, err = ListSaleChanges(ctx, joined.Id, common.RoleAdminUser, "tie", 0, 0, 0, 10)
+	require.NoError(t, err)
+	assert.Len(t, changes, 1)
 }

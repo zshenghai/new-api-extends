@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 
-import { SalePricingSettings } from '../sale-pricing-settings'
+import { SalePricingSettings } from '../extend-sale-pricing-settings'
 
 const path = '/api/sale-discounts'
 const scope = 'admin.sales_pricing.update'
@@ -32,6 +32,9 @@ function renderSettings() {
           success: true,
           data: {
             model: 'demo-model',
+            customers: 2,
+            higher: 3,
+            lower: 0,
             before: 550000000000,
             after: 800000000000,
           },
@@ -120,6 +123,11 @@ it('previews the strategy impact and does not write when identity verification i
   })
   expect(
     await within(preview).findByText('demo-model: 0.55 → 0.8')
+  ).toBeVisible()
+  expect(
+    within(preview).getByText(
+      'Visible customers affected: 2. Model prices rising: 3. Falling: 0.'
+    )
   ).toBeVisible()
   await user.click(within(preview).getByRole('button', { name: 'Continue' }))
   const verification = await screen.findByRole('dialog', {

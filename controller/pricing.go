@@ -7,7 +7,6 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -68,28 +67,8 @@ func GetPricing(c *gin.Context) {
 		"model_order":        service.BuildModelSquareOrder(pricing),
 		"pricing_version":    "a42d372ccf0b5dd13ecf71203521f9d2",
 	}
-	if id := c.GetInt("id"); id > 0 && c.Query("view") == "personal" {
-		names := make([]string, 0, len(pricing))
-		unconfigured := make([]string, 0)
-		for _, item := range pricing {
-			if !helper.HasConfiguredSaleBasePrice(item) {
-				unconfigured = append(unconfigured, item.ModelName)
-				continue
-			}
-			names = append(names, item.ModelName)
-		}
-		quotes, err := model.CurrentSaleQuotes(c.Request.Context(), id, names)
-		if err != nil {
-			salePricingError(c, err)
-			return
-		}
-		if quotes.Enabled {
-			ratios := make(map[string]float64, len(names))
-			for name, quote := range quotes.Quotes {
-				ratios[name] = quote.Ratio()
-			}
-			response["personal_quote"] = gin.H{"user_id": id, "at": quotes.At, "next_boundary": quotes.NextBoundary, "ratios": ratios, "unconfigured": unconfigured}
-		}
+	if !attachPersonalQuote(c, pricing, response) {
+		return
 	}
 	c.JSON(http.StatusOK, response)
 }

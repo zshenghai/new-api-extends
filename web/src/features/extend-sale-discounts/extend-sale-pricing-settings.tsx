@@ -18,8 +18,8 @@ import {
   getSalePreview,
   saveSaleCommand,
   type SalePolicy,
-} from './api'
-import { formatSaleRatio } from './format'
+} from './extend-api'
+import { formatSaleRatio } from './extend-format'
 
 type GlobalChange = SalePolicy | 'enable' | 'disable'
 
@@ -82,7 +82,11 @@ export function SalePricingSettings(props: { onClose: () => void }) {
       })
       if (!proof) return
       if (last.current?.change !== next || last.current.version !== version) {
-        last.current = { change: next, version, operation: crypto.randomUUID() }
+        last.current = {
+          change: next,
+          version,
+          operation: crypto.randomUUID(),
+        }
       }
       const command =
         next === 'enable' || next === 'disable'
@@ -190,7 +194,9 @@ export function SalePricingSettings(props: { onClose: () => void }) {
           title={t('Change policy')}
           desc={<p>{policyDescription}</p>}
           disabled={
-            !comparison.isSuccess || change.version !== state?.policy.id
+            comparison.isFetching ||
+            !comparison.isSuccess ||
+            change.version !== state?.policy.id
           }
           handleConfirm={() => {
             setChange(undefined)
@@ -208,13 +214,25 @@ export function SalePricingSettings(props: { onClose: () => void }) {
           )}
           {comparison.isSuccess &&
             (comparison.data ? (
-              <p>
-                {comparison.data.model}:{' '}
-                {formatSaleRatio(comparison.data.before)} →{' '}
-                {formatSaleRatio(comparison.data.after)}
-              </p>
+              <>
+                <p>
+                  {t(
+                    'Visible customers affected: {{customers}}. Model prices rising: {{higher}}. Falling: {{lower}}.',
+                    {
+                      customers: comparison.data.customers,
+                      higher: comparison.data.higher,
+                      lower: comparison.data.lower,
+                    }
+                  )}
+                </p>
+                <p>
+                  {comparison.data.model}:{' '}
+                  {formatSaleRatio(comparison.data.before)} →{' '}
+                  {formatSaleRatio(comparison.data.after)}
+                </p>
+              </>
             ) : (
-              <p>{t('No current price would change.')}</p>
+              <p>{t('No prices would change for customers you can view.')}</p>
             ))}
           {change.version !== state?.policy.id && (
             <p role='alert'>

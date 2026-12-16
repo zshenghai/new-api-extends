@@ -8,8 +8,8 @@ import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { toIntlLocale } from '@/i18n/languages'
 
-import { getSaleHistory, type SaleRow } from './api'
-import { formatSaleRatio, formatSaleTime } from './format'
+import { getSaleHistory, type SaleRow } from './extend-api'
+import { formatSaleRatio, formatSaleTime } from './extend-format'
 
 export function SaleHistory(props: { user: number; model: string }) {
   const { t, i18n } = useTranslation()

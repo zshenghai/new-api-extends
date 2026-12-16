@@ -63,8 +63,8 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { SaleDiscountPanel } from '@/features/extend-sale-discounts/extend-sale-discount-panel'
 import { ModelPricingPanel } from '@/features/model-pricing/model-pricing-panel'
-import { SaleDiscountPanel } from '@/features/sale-discounts/sale-discount-panel'
 import {
   requireServerSuccess,
   createServerError,
