@@ -3368,7 +3368,6 @@
     "Include {{price}}": "{{price}}を有効化",
     "Include at least one price variable.": "料金変数を1つ以上有効にしてください。",
     "Include Group": "グループを含む",
-    "Include in opening prices": "開始時の価格に含める",
     "Include Model": "モデルを含む",
     "Include name": "名前を含める",
     "Include quota": "クォータを含める",

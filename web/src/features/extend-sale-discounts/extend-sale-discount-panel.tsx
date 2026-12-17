@@ -355,23 +355,6 @@ function SaleRuleEditor(props: {
                     {t('Reload')}
                   </Button>
                 )}
-                {!!scope.user_id &&
-                  !preview.enabled &&
-                  !ownRules.some((row) => row.boundary === 'opening') && (
-                    <Button
-                      type='button'
-                      variant='outline'
-                      disabled={save.isPending}
-                      onClick={() =>
-                        setConfirmation({
-                          ...rule('clear'),
-                          opening_only: true,
-                        })
-                      }
-                    >
-                      {t('Include in opening prices')}
-                    </Button>
-                  )}
                 {!!activeID && activeRatio !== undefined && (
                   <Button
                     type='button'
@@ -498,9 +481,6 @@ function SaleRuleEditor(props: {
         model,
         String(confirmation.cancel_id),
       ].join(' · ')
-    }
-    if (confirmation?.opening_only) {
-      return [t('Include in opening prices'), model].join(' · ')
     }
     const remaining = scope.user_id
       ? quote?.group_ratio_scaled

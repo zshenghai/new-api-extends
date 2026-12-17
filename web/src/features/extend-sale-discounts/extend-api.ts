@@ -44,7 +44,6 @@ export type SaleCommand = {
   operation_id: string
   expected_version: number
   cancel_id?: number
-  opening_only?: boolean
   user_id?: number
   group?: string
   model?: string

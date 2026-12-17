@@ -91,6 +91,14 @@ it('shows only model and current legacy multipliers, then loads history for the 
   expect(screen.getByText('self: 0.55')).toBeVisible()
   expect(await screen.findByText('No history data available')).toBeVisible()
   expect(screen.getByText('Sales multiplier preview')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Edit special price' }))
+  expect(screen.getByRole('button', { name: 'Save' })).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: 'Include in opening prices' })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('heading', { name: 'Effective sales price history' })
+  ).toBeVisible()
   expect(get).toHaveBeenCalledWith('/api/sale-discounts/history', {
     params: { user_id: userId, model: legacyModel.model, p: 1, page_size: 10 },
   })
