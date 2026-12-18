@@ -1,5 +1,15 @@
 # 销售定价扩展维护与验证
 
+## 2026-12-18 升级至 v1.0.0-rc.53
+
+上游 `014325359` 经 midcloud 合入 `163ca7a52`，保留原分支至 `8e9bf00b0` 的全部提交。唯一冲突在 `controller/user.go` 的 Register。沿用上游 verifiedEmail 与一次性验证码消费，删除旧的邮箱重复赋值，保留创建用户前读取销售开关及赠送令牌固定默认路由。合并前后相对各自上游标签的 82 个差异文件清单相同。
+
+- 注册验证参考 OWASP ASVS 5.0.0 V6、Authentication 和 Session Management 指南。注册邮箱查询失败、发送失败、验证码重放及销售模式赠送 Key 路由测试通过。未独立审计全站认证或验证多节点重放。
+- Go 定向回归覆盖销售历史、重试、空流免扣、订阅封顶、任务结算和退款。根模块构建及三个子模块各自 GOWORK=off go build ./... 通过。前端冻结锁文件安装、类型检查、生产构建及四个功能目录的 437 项测试通过。
+- 本机临时夹具 `python sale-native-upgrade.py <rc52> <merged>` 验证 SQLite 3.50.4。`python sale-server-upgrade.py <rc52> <merged>` 和 `python sale-recheck-matrix.py` 验证 PostgreSQL 16.16、MySQL 8.0.46，两条命令追加 `--compat` 验证 PostgreSQL 9.6.24、MySQL 5.7.28。均通过新建库和从官方 rc.52 带数据升级、两次启动、索引约束、旧令牌及任务保留检查。服务器库另验独立日志库及销售规则、路由与重试。未使用生产数据或实测跨版本在途任务最终扣费。
+
+## rc.52 历史基线
+
 2026-12-16。上游 `v1.0.0-rc.52`，Fork 起点 `9d870415a`，扩展整理前 `013c8a52e`。后续新增功能遵循[项目维护约定](extend-maintenance.md)。
 
 ## 操作和升级
