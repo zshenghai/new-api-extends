@@ -4,6 +4,8 @@ Keep replies to what the task needs; leave out unrequested asides and suggestion
 
 **Fork maintenance (all future features):** Follow [extend-maintenance.md](extend-maintenance.md). Minimize upstream merge conflicts. Prefer new `extend-` files and existing extension points. Keep only necessary integration in upstream files and record why.
 
+Start with the [handover](extend-handover.md) for branch, setup and verification status. Consult the [roadmap](extend-roadmap.md), [sales implementation](extend-sales.md), [daily reporting design](extend-reports.md) and [deployment checklist](extend-deployment.md) as relevant. Planning documents do not authorize production changes.
+
 ## Overview
 
 This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI providers (OpenAI, Claude, Gemini, Azure, AWS Bedrock, etc.) behind a unified API, with user management, billing, rate limiting, and an admin dashboard.
