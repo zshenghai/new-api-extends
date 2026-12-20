@@ -5077,6 +5077,26 @@ export function ChannelMutateDrawer({
               >
                 {taskPollingFields}
                 {proxyFields}
+                <FormField
+                  control={form.control}
+                  name='upstream_request_id_header'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        {t('Upstream request ID fallback header')}
+                      </FormLabel>
+                      <FormControl>
+                        <Input placeholder='X-Request-Id' {...field} />
+                      </FormControl>
+                      <FormDescription>
+                        {t(
+                          'Used in logs when X-Oneapi-Request-Id is missing or empty. Enter a request or trace ID header name.'
+                        )}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
                 {httpProtocolFields}
                 {httpShardsFields}
                 {tlsInsecureSkipVerifyFields}

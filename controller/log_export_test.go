@@ -58,8 +58,8 @@ func seedExportLogs(t *testing.T, mainDB *gorm.DB, logDB *gorm.DB, now int64) {
 	t.Helper()
 	require.NoError(t, mainDB.Create(&model.Channel{Id: 9, Name: "primary"}).Error)
 	logs := []model.Log{
-		{UserId: 1, Username: "alice", CreatedAt: now - 3600, Type: model.LogTypeConsume, ModelName: "gpt-a", ChannelId: 9, Quota: 10, RequestId: "a-1", Other: `{"admin_info":{"use_channel":["9"]}}`},
-		{UserId: 2, Username: "bob", CreatedAt: now - 1800, Type: model.LogTypeConsume, ModelName: "gpt-b", ChannelId: 9, Quota: 20, RequestId: "b-1"},
+		{UserId: 1, Username: "alice", CreatedAt: now - 3600, Type: model.LogTypeConsume, ModelName: "gpt-a", ChannelId: 9, Quota: 10, RequestId: "a-1", UpstreamRequestId: "shared-vendor-id", Other: `{"admin_info":{"use_channel":["9"]}}`},
+		{UserId: 2, Username: "bob", CreatedAt: now - 1800, Type: model.LogTypeConsume, ModelName: "gpt-b", ChannelId: 9, Quota: 20, RequestId: "b-1", UpstreamRequestId: "shared-vendor-id"},
 		{UserId: 1, Username: "alice", CreatedAt: now - 60, Type: model.LogTypeError, ModelName: "gpt-a", RequestId: "a-2"},
 		{UserId: 1, Username: "alice", CreatedAt: now - 400*24*3600, Type: model.LogTypeConsume, ModelName: "gpt-a", RequestId: "a-old"},
 	}
@@ -152,6 +152,16 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, "primary", all[2]["channel_name"])
 			assert.Contains(t, all[2]["other"], "admin_info")
 			assert.Equal(t, true, all[3]["success"])
+
+			upstreamQuery := query + "&upstream_request_id=shared-vendor-id"
+			listed = callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, upstreamQuery+"&username=bob")[0]
+			require.Equal(t, true, listed["success"])
+			listedItems := listed["data"].(map[string]any)["items"].([]any)
+			require.Len(t, listedItems, 1)
+			assert.Equal(t, "a-1", listedItems[0].(map[string]any)["request_id"])
+			assert.Equal(t, "shared-vendor-id", listedItems[0].(map[string]any)["upstream_request_id"])
+			assert.Equal(t, []any{"a-1"}, exportedRequestIds(callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, upstreamQuery)))
+			assert.Equal(t, []any{"b-1", "a-1"}, exportedRequestIds(callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, upstreamQuery)))
 
 			t.Run("usage statistics", verifyLogStatsUserScope)
 

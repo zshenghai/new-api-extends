@@ -18,6 +18,36 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestChannelValidateSettingsUpstreamRequestIDHeader(t *testing.T) {
+	for _, name := range []string{"", "Request-Id", "X-Trace-Id", "x-vendor-requestid", "X-Tt-Logid"} {
+		channel := &Channel{}
+		channel.SetSetting(dto.ChannelSettings{Proxy: "http://localhost:8080", UpstreamRequestIDHeader: name})
+		require.NoError(t, channel.ValidateSettings())
+		assert.Equal(t, name, channel.GetSetting().UpstreamRequestIDHeader)
+		assert.Equal(t, "http://localhost:8080", channel.GetSetting().Proxy)
+	}
+	for _, name := range []string{
+		"Authorization", "Set-Cookie", "X-Api-Key", "X-ApiKey-Request-Id", "X-Session-Trace-Id",
+		"X-Signature-Request-Id", "X-Amzn-Trace-Id", "*", "X-Request-Id,Trace-Id", "X-Request-Id: value",
+		"X-Request-Id\r\n", " X-Request-Id", "X-K-Request-Id",
+	} {
+		t.Run(name, func(t *testing.T) {
+			channel := &Channel{}
+			channel.SetSetting(dto.ChannelSettings{UpstreamRequestIDHeader: name})
+			assert.EqualError(t, channel.ValidateSettings(), "Enter one supported request ID header name")
+		})
+	}
+}
+
+func TestChannelGetSettingKeepsLegacySettingsWithInvalidUpstreamRequestIDHeaderType(t *testing.T) {
+	raw := `{"upstream_request_id_header":["X-Request-Id"],"proxy":"http://localhost:8080"}`
+	channel := &Channel{Setting: &raw}
+	require.Error(t, channel.ValidateSettings())
+	assert.Equal(t, dto.ChannelSettings{Proxy: "http://localhost:8080"}, channel.GetSetting())
+	require.NotNil(t, channel.Setting)
+	assert.Equal(t, raw, *channel.Setting)
+}
+
 func TestChannelValidateSettingsRejectsInvalidHTTPTransport(t *testing.T) {
 	tests := []struct {
 		name    string

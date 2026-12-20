@@ -47,6 +47,7 @@ export const STATIC_I18N_KEYS = [
   'No enabled channel key',
   'Invalid channel header override',
   'Invalid channel proxy',
+  'Enter one supported request ID header name',
   'For this channel, map the model name in client requests to the model name sent upstream.',
   // Channel provider labels, descriptions and presentation badges.
   'Zhipu GLM',

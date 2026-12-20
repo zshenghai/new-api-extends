@@ -362,6 +362,33 @@ func TestExecuteTaskSubmissionRefundsCancellationBeforeDurableBarrier(t *testing
 	assert.False(t, c.Writer.Written())
 }
 
+func TestExecuteTaskSubmissionClearsUpstreamRequestIDBeforeRetry(t *testing.T) {
+	previousRetries, previousErrorLog := common.RetryTimes, constant.ErrorLogEnabled
+	common.RetryTimes, constant.ErrorLogEnabled = 1, false
+	t.Cleanup(func() { common.RetryTimes, constant.ErrorLogEnabled = previousRetries, previousErrorLog })
+
+	c := taskSubmissionTestContext()
+	info := taskSubmissionRelayInfo(nil)
+	info.LockedChannel = &model.Channel{Id: 1, Type: constant.ChannelTypeOpenAI, Key: "first"}
+	var attemptIDs []string
+	outcome, taskErr := executeTaskSubmissionWith(c, info, func(ctx *gin.Context, ri *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+		attemptIDs = append(attemptIDs, ctx.GetString(common.UpstreamRequestIdKey))
+		if ri.RetryIndex == 0 {
+			service.CaptureUpstreamRequestID(ctx, http.Header{"X-Request-Id": {"attempt-a"}}, "X-Request-Id")
+			assert.Equal(t, "attempt-a", ctx.GetString(common.UpstreamRequestIdKey))
+			ri.LockedChannel = &model.Channel{Id: 2, Type: constant.ChannelTypeOpenAI, Key: "second"}
+			return nil, &dto.TaskError{StatusCode: http.StatusTooManyRequests, Message: "rate limited"}
+		}
+		return nil, service.TaskErrorWrapperLocal(errors.New("upstream returned no response"), "no_response", http.StatusRequestTimeout)
+	})
+
+	require.Nil(t, outcome)
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "no_response", taskErr.Code)
+	assert.Equal(t, []string{"", ""}, attemptIDs)
+	assert.Empty(t, c.GetString(common.UpstreamRequestIdKey))
+}
+
 func TestExecuteTaskSubmissionDisconnectBeforeUpstreamAcceptanceSkipsSubmitAndRefunds(t *testing.T) {
 	events := make([]string, 0, 1)
 	setupTaskSubmissionDatabase(t, true, &events)

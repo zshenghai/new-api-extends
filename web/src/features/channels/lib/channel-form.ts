@@ -268,6 +268,23 @@ export const channelFormSchema = z
       .string()
       .optional()
       .refine(isOptionalProxyURL, ERROR_MESSAGES.INVALID_PROXY),
+    upstream_request_id_header: z
+      .string()
+      .optional()
+      .refine((value) => {
+        if (!value) return true
+        if (value.length > 128 || /[^A-Za-z0-9-]/.test(value)) return false
+        const name = value.toLowerCase()
+        // Keep this check aligned with relaykit/dto/extend-upstream-request-id.go.
+        return (
+          name === 'x-tt-logid' ||
+          (name !== 'x-amzn-trace-id' &&
+            /^(?:[a-z0-9]+-)*(?:request-?id|trace-?id)$/.test(name) &&
+            !/auth|cookie|token|secret|credential|password|passwd|signature|session|bearer|jwt|csrf|xsrf|apikey|privatekey|accesskey|(?:^|-)(?:key|sign|sig)(?:-|$)/.test(
+              name
+            ))
+        )
+      }, 'Enter one supported request ID header name'),
     http_protocol: z.enum(['auto', 'http1']).optional(),
     http2_connection_shards: z.number().int().optional(),
     tls_insecure_skip_verify: z.boolean().optional(),
@@ -475,6 +492,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   force_format: false,
   thinking_to_content: false,
   proxy: '',
+  upstream_request_id_header: '',
   http_protocol: HTTP_PROTOCOL_AUTO,
   http2_connection_shards: 1,
   tls_insecure_skip_verify: false,
@@ -528,6 +546,7 @@ export function transformChannelToFormDefaults(
     force_format: false,
     thinking_to_content: false,
     proxy: '',
+    upstream_request_id_header: '',
     http_protocol: HTTP_PROTOCOL_AUTO as 'auto' | 'http1',
     http2_connection_shards: 1,
     tls_insecure_skip_verify: false,
@@ -556,6 +575,10 @@ export function transformChannelToFormDefaults(
         force_format: parsed.force_format || false,
         thinking_to_content: parsed.thinking_to_content || false,
         proxy: parsed.proxy || '',
+        upstream_request_id_header:
+          typeof parsed.upstream_request_id_header === 'string'
+            ? parsed.upstream_request_id_header
+            : '',
         http_protocol: protocol,
         http2_connection_shards: protocol === HTTP_PROTOCOL_HTTP1 ? 1 : shards,
         tls_insecure_skip_verify: parsed.tls_insecure_skip_verify === true,
@@ -719,6 +742,8 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     force_format: formData.force_format || false,
     thinking_to_content: formData.thinking_to_content || false,
     proxy: formData.proxy?.trim() || '',
+    upstream_request_id_header:
+      formData.upstream_request_id_header || undefined,
     pass_through_body_enabled: formData.pass_through_body_enabled === true,
     // A plugin channel shows the switch only when its plugin can serve it.
     responses_websocket_enabled:

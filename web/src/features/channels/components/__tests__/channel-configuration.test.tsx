@@ -1905,6 +1905,78 @@ test('turning on the upstream TLS verification skip saves it in the channel sett
   })
 })
 
+test.each([
+  ['keep the saved spelling', 'x-TrAcE-Id'],
+  ['save a vendor header', 'X-Vendor-RequestId'],
+  ['clear the fallback', ''],
+])(
+  'editing channel settings can %s while preserving the proxy',
+  async (_, nextHeader) => {
+    editingChannel = {
+      ...editingChannel,
+      setting:
+        '{"proxy":"http://proxy.example:8080","upstream_request_id_header":"x-TrAcE-Id"}',
+    }
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    const user = userEvent.setup()
+    render(<ConfigurationHarness currentRow={editingChannel} />)
+    await screen.findByDisplayValue('Existing channel')
+    fireEvent.change(screen.getByLabelText('Name *'), {
+      target: { value: 'Renamed channel' },
+    })
+    await user.click(screen.getByRole('tab', { name: /Other Settings/ }))
+    const input = screen.getByRole('textbox', {
+      name: 'Upstream request ID fallback header',
+    })
+    expect(input).toHaveValue('x-TrAcE-Id')
+    if (nextHeader !== 'x-TrAcE-Id') {
+      fireEvent.change(input, { target: { value: nextHeader } })
+    }
+    await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+    await waitFor(() => expect(put).toHaveBeenCalled())
+    const payload = put.mock.calls[0]?.[1] as { name: string; setting: string }
+    expect(payload.name).toBe('Renamed channel')
+    expect(JSON.parse(payload.setting)).toEqual(
+      expect.objectContaining({ proxy: 'http://proxy.example:8080' })
+    )
+    if (nextHeader) {
+      expect(JSON.parse(payload.setting)).toHaveProperty(
+        'upstream_request_id_header',
+        nextHeader
+      )
+    } else {
+      expect(JSON.parse(payload.setting)).not.toHaveProperty(
+        'upstream_request_id_header'
+      )
+    }
+  }
+)
+
+test('a credential-related fallback header focuses the invalid setting and blocks saving', async () => {
+  const put = vi.spyOn(api, 'put')
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Other Settings/ }))
+  const input = screen.getByRole('textbox', {
+    name: 'Upstream request ID fallback header',
+  })
+  fireEvent.change(input, { target: { value: 'X-ApiKey-Request-Id' } })
+  await user.click(screen.getByRole('tab', { name: /Connection & Models/ }))
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() =>
+    expect(
+      screen.getByLabelText('Upstream request ID fallback header')
+    ).toHaveFocus()
+  )
+  expect(
+    screen.getByLabelText('Upstream request ID fallback header')
+  ).toHaveAttribute('aria-invalid', 'true')
+  expect(put).not.toHaveBeenCalled()
+})
+
 test('an invalid edit switches categories and replaces configured styling with the field error', async () => {
   const user = userEvent.setup()
   render(<ConfigurationHarness currentRow={editingChannel} />)
