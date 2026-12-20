@@ -2,6 +2,7 @@
 # 仅在临时仓库中演练，不连接 GitHub。
 set -euo pipefail
 script="$(cd "$(dirname "$0")" && pwd)/upgrade-upstream.sh"
+build="$(dirname "$script")/extend-build.sh"
 tmp=$(mktemp -d)
 tmp=$(cd "$tmp" && pwd)
 trap 'cd / && rm -rf -- "$tmp"' EXIT
@@ -23,6 +24,8 @@ base=$(git rev-parse HEAD)
 cd ../work
 git remote add upstream ../upstream
 git tag v99.0.0
+[[ $(bash "$build" version 2) == v1.0.0-rc.9+midcloud.????????.2."$(git rev-parse --short=9 HEAD)" ]]
+if bash "$build" version 0; then exit 1; fi
 git tag v1.0.0-rc.8
 git -C ../upstream commit -q --allow-empty -m moved
 git -C ../upstream tag v1.0.0-rc.8
@@ -48,9 +51,14 @@ git commit -q --allow-empty -m rc10
 git tag v1.0.0-rc.10
 git tag v2.0.0-alpha.1
 cd ../work
+[[ $(bash "$build") == v1.0.0-rc.9+midcloud.* ]]
 bash "$script"
 [[ $(git branch --show-current) == upgrade/v1.0.0-rc.10 ]]
 git merge-base --is-ancestor v1.0.0-rc.10 HEAD
+[[ $(bash "$build") == v1.0.0-rc.10+midcloud.* ]]
+git -C ../upstream tag -a v1.0.0 -m stable
+[[ $(bash "$build") == v1.0.0+midcloud.* ]]
+git -C ../upstream tag -d v1.0.0
 [[ $(git rev-parse midcloud) == "$base" && $(git -C ../origin rev-parse HEAD) == "$base" ]]
 git switch -q midcloud
 

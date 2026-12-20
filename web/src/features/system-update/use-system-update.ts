@@ -38,6 +38,7 @@ import {
   UpdateCheckError,
   type UpdateCheckErrorCode,
 } from './api'
+import { parseMidCloudVersion } from './extend-midcloud-version'
 import { compareSystemVersions } from './releases'
 import {
   subscribeSystemUpdatePreferences,
@@ -154,7 +155,11 @@ export function useSystemUpdate() {
       ? undefined
       : version || undefined
   const release = query.data?.release ?? null
-  const comparison = compareSystemVersions(currentVersion, release?.tag_name)
+  const midCloudVersion = parseMidCloudVersion(currentVersion)
+  const comparisonVersion =
+    midCloudVersion?.baseline ??
+    (currentVersion?.match(/\+midcloud(?:\.|$)/i) ? undefined : currentVersion)
+  const comparison = compareSystemVersions(comparisonVersion, release?.tag_name)
   const hasUpdate = comparison === -1
   const isIgnored = useSyncExternalStore(subscribeSystemUpdatePreferences, () =>
     Boolean(
@@ -183,6 +188,7 @@ export function useSystemUpdate() {
 
   return {
     currentVersion,
+    midCloudVersion,
     release,
     comparison,
     hasUpdate,

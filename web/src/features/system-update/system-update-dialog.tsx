@@ -19,12 +19,14 @@ For commercial licensing, please contact support@quantumnous.com
 import { lazy, Suspense, type ReactElement } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { CopyButton } from '@/components/copy-button'
 import { Dialog } from '@/components/dialog'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatTimestampToDate } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 import { getSystemReleaseUrl, parseSystemVersion } from './releases'
 import {
@@ -48,9 +50,20 @@ type SystemUpdateDialogProps = {
 export function SystemUpdateDialog(props: SystemUpdateDialogProps) {
   const { t } = useTranslation()
   const update = props.update
+  const midCloudVersion = update.midCloudVersion
   const release = update.release
   const snapshot = update.snapshot
   const releaseUrl = release ? getSystemReleaseUrl(release) : null
+  const officialReleaseUrl =
+    releaseUrl ??
+    (midCloudVersion ? 'https://github.com/QuantumNous/new-api/releases' : null)
+  const compareUrl =
+    midCloudVersion &&
+    release &&
+    update.hasUpdate &&
+    !release.tag_name.includes('..')
+      ? `https://github.com/QuantumNous/new-api/compare/${encodeURIComponent(midCloudVersion.baseline)}...${encodeURIComponent(release.tag_name)}`
+      : null
   const isPrerelease =
     release &&
     (release.prerelease ||
@@ -65,11 +78,17 @@ export function SystemUpdateDialog(props: SystemUpdateDialogProps) {
     } else if (update.comparison === null) {
       statusText = ''
     } else if (update.hasUpdate) {
-      statusText = t('New version available: {{version}}', {
-        version: release.tag_name,
-      })
+      statusText = midCloudVersion
+        ? t('New official version available: {{version}}', {
+            version: release.tag_name,
+          })
+        : t('New version available: {{version}}', {
+            version: release.tag_name,
+          })
     } else {
-      statusText = t('No newer version available.')
+      statusText = midCloudVersion
+        ? t('No newer official version available.')
+        : t('No newer version available.')
     }
   } else if (snapshot?.lastCheckedAt) {
     statusText = t('No releases found.')
@@ -105,33 +124,69 @@ export function SystemUpdateDialog(props: SystemUpdateDialogProps) {
           >
             {update.checking ? t('Checking updates...') : t('Check again')}
           </Button>
-          {releaseUrl && (
+          {officialReleaseUrl && (
             <Button
               nativeButton={false}
               role='link'
               render={
                 <a
-                  href={releaseUrl}
+                  href={officialReleaseUrl}
                   target='_blank'
                   rel='noopener noreferrer'
                 />
               }
             >
-              {t('Go to GitHub')}
+              {midCloudVersion ? t('Official release page') : t('Go to GitHub')}
             </Button>
           )}
         </>
       }
     >
       <dl className='grid min-w-0 gap-3 text-sm sm:grid-cols-2'>
-        <div className='min-w-0'>
-          <dt className='text-muted-foreground'>{t('Current version')}</dt>
-          <dd className='font-medium break-all'>
-            {update.currentVersion || t('Unknown version')}
-          </dd>
+        <div className={cn('min-w-0', midCloudVersion && 'sm:col-span-2')}>
+          <dt className='text-muted-foreground'>
+            {midCloudVersion ? t('Site release') : t('Current version')}
+          </dt>
+          {midCloudVersion && update.currentVersion ? (
+            <dd>
+              <span className='font-medium break-all'>
+                {midCloudVersion.release}
+              </span>
+              <div className='flex items-center gap-1'>
+                <span className='text-muted-foreground min-w-0 font-mono text-xs break-all'>
+                  {update.currentVersion}
+                </span>
+                <CopyButton value={update.currentVersion} />
+              </div>
+            </dd>
+          ) : (
+            <dd className='font-medium break-all'>
+              {update.currentVersion || t('Unknown version')}
+            </dd>
+          )}
         </div>
+        {midCloudVersion && (
+          <>
+            <div className='min-w-0'>
+              <dt className='text-muted-foreground'>
+                {t('Official baseline')}
+              </dt>
+              <dd className='font-mono break-all'>
+                {midCloudVersion.baseline}
+              </dd>
+            </div>
+            <div className='min-w-0'>
+              <dt className='text-muted-foreground'>{t('Git commit ID')}</dt>
+              <dd className='font-mono break-all'>{midCloudVersion.commit}</dd>
+            </div>
+          </>
+        )}
         <div className='min-w-0'>
-          <dt className='text-muted-foreground'>{t('Latest version')}</dt>
+          <dt className='text-muted-foreground'>
+            {midCloudVersion
+              ? t('Latest official version')
+              : t('Latest version')}
+          </dt>
           <dd className='flex flex-wrap items-center gap-2 font-medium break-all'>
             {release?.tag_name || t('Unknown')}
             {isPrerelease && (
@@ -155,6 +210,19 @@ export function SystemUpdateDialog(props: SystemUpdateDialogProps) {
         <p role='status' aria-live='polite' className='text-sm'>
           {statusText}
         </p>
+      )}
+      {compareUrl && (
+        <Button
+          nativeButton={false}
+          role='link'
+          size='sm'
+          variant='outline'
+          render={
+            <a href={compareUrl} target='_blank' rel='noopener noreferrer' />
+          }
+        >
+          {t('Compare official versions')}
+        </Button>
       )}
       {!update.online && (
         <Alert>

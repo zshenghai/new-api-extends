@@ -55,15 +55,22 @@ function AdminSystemUpdateAction(props: SystemUpdateActionProps) {
   const [open, setOpen] = useState(false)
   const compact = props.compact ?? true
   const versionPresentation = props.presentation === 'version'
-  const version = update.currentVersion?.trim() || t('Unknown version')
+  const version =
+    update.midCloudVersion?.label ??
+    update.currentVersion ??
+    t('Unknown version')
   const label = update.shouldNotify
     ? t('Update available')
     : t('Check for updates')
   let description = label
   if (update.shouldNotify) {
-    description = t('New version available: {{version}}', {
-      version: update.release?.tag_name,
-    })
+    description = update.midCloudVersion
+      ? t('New official version available: {{version}}', {
+          version: update.release?.tag_name,
+        })
+      : t('New version available: {{version}}', {
+          version: update.release?.tag_name,
+        })
   } else if (update.snapshot?.error) {
     description = t('Failed to check for updates')
   }
@@ -104,7 +111,12 @@ function AdminSystemUpdateAction(props: SystemUpdateActionProps) {
           )}
           aria-hidden='true'
         />
-        <span className='hidden max-w-32 truncate font-mono text-xs @min-[22rem]/system-brand:inline'>
+        <span
+          className={cn(
+            'hidden truncate font-mono text-xs @min-[22rem]/system-brand:inline',
+            update.midCloudVersion ? 'min-w-0 max-w-56' : 'max-w-32'
+          )}
+        >
           {version}
         </span>
         {update.shouldNotify && (
@@ -137,6 +149,7 @@ function AdminSystemUpdateAction(props: SystemUpdateActionProps) {
             'relative',
             versionPresentation &&
               'text-muted-foreground size-8 px-0 @min-[22rem]/system-brand:h-7 @min-[22rem]/system-brand:w-auto @min-[22rem]/system-brand:gap-1.5 @min-[22rem]/system-brand:px-1.5',
+            versionPresentation && update.midCloudVersion && 'max-w-full',
             !versionPresentation &&
               compact &&
               'size-8 px-0 lg:w-auto lg:gap-1.5 lg:px-2.5',

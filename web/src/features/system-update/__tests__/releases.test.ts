@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, test } from 'vitest'
 
+import { parseMidCloudVersion } from '../extend-midcloud-version'
 import { compareSystemVersions, selectLatestRelease } from '../releases'
 
 describe('system release ordering', () => {
@@ -69,5 +70,49 @@ describe('system release ordering', () => {
   test('rejects malformed payloads instead of reporting that the system is current', () => {
     expect(() => selectLatestRelease({ message: 'bad response' })).toThrow()
     expect(() => selectLatestRelease([{ tag_name: 42 }])).toThrow()
+  })
+})
+
+describe('MidCloud version format', () => {
+  test.each([
+    [
+      'v1.0.0-rc.53+midcloud.20261220.1.df9012287',
+      'MidCloud 2026.12.20.1',
+      'MidCloud 2026.12.20.1 · rc.53',
+      'v1.0.0-rc.53',
+      'df9012287',
+    ],
+    [
+      'v1.0.0+midcloud.20261220.12.1234567890abcdef1234567890abcdef12345678',
+      'MidCloud 2026.12.20.12',
+      'MidCloud 2026.12.20.12 · v1.0.0',
+      'v1.0.0',
+      '1234567890abcdef1234567890abcdef12345678',
+    ],
+  ])(
+    'extracts the release details from %s',
+    (version, release, label, baseline, commit) => {
+      expect(parseMidCloudVersion(version)).toEqual({
+        release,
+        label,
+        baseline,
+        commit,
+      })
+    }
+  )
+
+  test.each([
+    undefined,
+    'v1.0.0-rc.53',
+    'v1.0.0+midcloud.2026122.1.df9012287',
+    'v1.0.0+midcloud.20260229.1.df9012287',
+    'v1.0.0+midcloud.20261220.0.df9012287',
+    'v1.0.0+midcloud.20261220.01.df9012287',
+    'v1.0.0+midcloud.20261220.1.df901228',
+    'v1.0.0+midcloud.20261220.1.DF9012287',
+    'v1.0.0+midcloud.20261220.1.1234567890abcdef1234567890abcdef123456789',
+    'v1.0.0/../main+midcloud.20261220.1.df9012287',
+  ])('rejects invalid MidCloud metadata or baseline in %s', (version) => {
+    expect(parseMidCloudVersion(version)).toBeNull()
   })
 })

@@ -54,6 +54,8 @@ const release = {
   published_at: '2026-09-08T13:01:00Z',
   body: 'Release notes for administrators.',
 }
+const midCloudVersion = 'v1.0.0-rc.53+midcloud.20261220.1.df9012287'
+const midCloudLabel = 'MidCloud 2026.12.20.1 · rc.53'
 const fetchMock = vi.fn<typeof fetch>()
 let client: QueryClient
 
@@ -109,6 +111,7 @@ describe('administrator update entry', () => {
   test.each([null, ROLE.USER])(
     'hides the entry and makes no release request for role %s',
     (role) => {
+      client.setQueryData(STATUS_QUERY_KEY, { version: midCloudVersion })
       useAuthStore
         .getState()
         .auth.setUser(role === null ? null : { id: 2, username: 'user', role })
@@ -192,6 +195,9 @@ describe('administrator update entry', () => {
       'href',
       'https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.36'
     )
+    expect(
+      within(dialog).queryByRole('link', { name: 'Compare official versions' })
+    ).not.toBeInTheDocument()
     await user.keyboard('{Escape}')
     await waitFor(() =>
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -370,6 +376,128 @@ describe('administrator update entry', () => {
 })
 
 describe('version label presentation', () => {
+  test('shows a compact MidCloud version and links to the newer official release and baseline diff', async () => {
+    const user = userEvent.setup()
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    client.setQueryData(STATUS_QUERY_KEY, { version: midCloudVersion })
+    respondWithRelease('v1.0.0-rc.54')
+    render(<SystemUpdateAction presentation='version' />, { wrapper: Wrapper })
+
+    const trigger = await screen.findByRole('button', {
+      name: /MidCloud 2026\.12\.20\.1 · rc\.53.*New official version available: v1\.0\.0-rc\.54/s,
+    })
+    expect(within(trigger).getByText(midCloudLabel)).toHaveClass(
+      'hidden',
+      '@min-[22rem]/system-brand:inline',
+      'truncate'
+    )
+    expect(trigger).toHaveAttribute(
+      'title',
+      expect.stringContaining(midCloudLabel)
+    )
+    expect(within(trigger).getByRole('status')).toHaveTextContent(
+      'New official version available: v1.0.0-rc.54'
+    )
+
+    trigger.focus()
+    await user.keyboard('{Enter}')
+    const dialog = within(
+      screen.getByRole('dialog', { name: 'System updates' })
+    )
+    expect(dialog.getByText('Site release')).toBeInTheDocument()
+    expect(dialog.getByText('MidCloud 2026.12.20.1')).toBeInTheDocument()
+    expect(dialog.getByText(midCloudVersion)).toHaveClass('break-all')
+    expect(dialog.getByText('Official baseline')).toBeInTheDocument()
+    expect(dialog.getByText('v1.0.0-rc.53')).toBeInTheDocument()
+    expect(dialog.getByText('Git commit ID')).toBeInTheDocument()
+    expect(dialog.getByText('df9012287')).toBeInTheDocument()
+    expect(dialog.getByText('Latest official version')).toBeInTheDocument()
+    expect(await dialog.findByText(release.body)).toBeInTheDocument()
+
+    const compareLink = dialog.getByRole('link', {
+      name: 'Compare official versions',
+    })
+    expect(compareLink).toHaveAttribute(
+      'href',
+      'https://github.com/QuantumNous/new-api/compare/v1.0.0-rc.53...v1.0.0-rc.54'
+    )
+    expect(compareLink).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(
+      dialog.getByRole('link', { name: 'Official release page' })
+    ).toHaveAttribute(
+      'href',
+      'https://github.com/QuantumNous/new-api/releases/tag/v1.0.0-rc.54'
+    )
+    await user.click(dialog.getByRole('button', { name: 'Copy to clipboard' }))
+    expect(copy).toHaveBeenCalledWith(midCloudVersion)
+  })
+
+  test('shows no update or diff for an official release at the MidCloud baseline', async () => {
+    const user = userEvent.setup()
+    client.setQueryData(STATUS_QUERY_KEY, { version: midCloudVersion })
+    respondWithRelease('v1.0.0-rc.53')
+    render(<SystemUpdateAction presentation='version' />, { wrapper: Wrapper })
+
+    const trigger = screen.getByRole('button', {
+      name: `System updates, current version: ${midCloudLabel}`,
+    })
+    await user.click(trigger)
+    expect(
+      await screen.findByText('No newer official version available.')
+    ).toBeInTheDocument()
+    expect(
+      within(trigger).queryByText('Update available')
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: 'Compare official versions' })
+    ).not.toBeInTheDocument()
+  })
+
+  test('keeps an invalid MidCloud version visible without inferring an official baseline', async () => {
+    const user = userEvent.setup()
+    const version = 'v1.0.0-rc.53+midcloud.20261220.1.DF9012287'
+    client.setQueryData(STATUS_QUERY_KEY, { version })
+    respondWithRelease('v1.0.0-rc.54')
+    render(<SystemUpdateAction presentation='version' />, { wrapper: Wrapper })
+
+    const trigger = screen.getByRole('button', {
+      name: `System updates, current version: ${version}`,
+    })
+    await user.click(trigger)
+    expect(
+      await screen.findByRole('link', { name: 'Go to GitHub' })
+    ).toBeInTheDocument()
+    expect(
+      within(trigger).queryByText('Update available')
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('Official baseline')).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('link', { name: 'Compare official versions' })
+    ).not.toBeInTheDocument()
+  })
+
+  test('links to the official releases list when the MidCloud update check fails', async () => {
+    const user = userEvent.setup()
+    client.setQueryData(STATUS_QUERY_KEY, { version: midCloudVersion })
+    fetchMock.mockResolvedValue(new Response('', { status: 429 }))
+    render(<SystemUpdateAction presentation='version' />, { wrapper: Wrapper })
+
+    await user.click(
+      await screen.findByRole('button', {
+        name: /MidCloud 2026\.12\.20\.1 · rc\.53.*Failed to check for updates/s,
+      })
+    )
+    expect(
+      await screen.findByText('GitHub rate limit reached. Try again later.')
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'Official release page' })
+    ).toHaveAttribute('href', 'https://github.com/QuantumNous/new-api/releases')
+    expect(
+      screen.queryByRole('link', { name: 'Compare official versions' })
+    ).not.toBeInTheDocument()
+  })
+
   test('keeps the current version visible while checking and after finding no newer version', async () => {
     let finishRequest: ((response: Response) => void) | undefined
     fetchMock.mockImplementation(
