@@ -45,7 +45,7 @@ go test ./model ./router ./controller ./relay ./service -run 'Sale|ClickHouse|Re
 
 ## 下一步
 
-销售定价和新 Key 默认路由已经合入。上次核查时生产仍运行官方 rc.52，销售扩展尚未上线。先做日报的消费、退款、任务计数和用户隔离，再接采购成本与毛利。计费相关工作开始前完整阅读 [计费规则](.agents/rules/billing.md)，前端工作另读 [前端约定](web/AGENTS.md)。
+销售定价和新 Key 默认路由已经合入。上次核查时生产仍运行官方 rc.52，销售扩展尚未上线。近期两项可独立开发：[渠道上游请求 ID 备用响应头](extend-roadmap.md#渠道上游请求-id-备用响应头)和[现有看板与日志的快捷时间范围](extend-reports.md#现有看板与日志的快捷时间范围)。快捷筛选先于独立日报，日报先做消费、退款、任务计数和用户隔离，再接采购成本与毛利。计费相关工作开始前完整阅读 [计费规则](.agents/rules/billing.md)，前端工作另读 [前端约定](web/AGENTS.md)。
 
 ## 需要另行保管的资料
 
