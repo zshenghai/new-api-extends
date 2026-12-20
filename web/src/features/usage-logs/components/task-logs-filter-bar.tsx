@@ -17,23 +17,23 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient, useIsFetching } from '@tanstack/react-query'
-import { useNavigate, getRouteApi } from '@tanstack/react-router'
-import { type Table } from '@tanstack/react-table'
-import { useState, useEffect, useCallback } from 'react'
+import { useNavigate } from '@tanstack/react-router'
+import type { Table } from '@tanstack/react-table'
+import { useState, useMemo, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { resolveTimeRangePreset } from '@/lib/extend-time-range-presets'
+
 import { buildSearchParams } from '../lib/filter'
-import { getDefaultTimeRange } from '../lib/utils'
 import type { DrawingLogFilters, LogCategory, TaskLogFilters } from '../types'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
+import { useAppliedLogSearch } from './extend-use-applied-log-search'
 import {
   LogsFilterField,
   LogsFilterInput,
   LogsFilterToolbar,
 } from './logs-filter-toolbar'
 import { useLogsViewScope } from './usage-logs-provider'
-
-const route = getRouteApi('/_authenticated/usage-logs/$section')
 
 type TaskLikeLogCategory = Extract<LogCategory, 'drawing' | 'task'>
 type TaskLogsFilters = DrawingLogFilters | TaskLogFilters
@@ -68,51 +68,53 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
-  const searchParams = route.useSearch()
+  const searchParams = useAppliedLogSearch()
   const { isAdminView: isAdmin } = useLogsViewScope()
   const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
 
-  const [filters, setFilters] = useState<TaskLogsFilters>(() => {
-    const { start, end } = getDefaultTimeRange()
-    return { startTime: start, endTime: end }
-  })
-
-  useEffect(() => {
-    const { start, end } = getDefaultTimeRange()
+  const appliedFilters = useMemo<TaskLogsFilters>(() => {
     const baseFilters = {
-      startTime: searchParams.startTime
-        ? new Date(searchParams.startTime)
-        : start,
-      endTime: searchParams.endTime ? new Date(searchParams.endTime) : end,
+      startTime:
+        searchParams.startTime === undefined
+          ? undefined
+          : new Date(searchParams.startTime),
+      endTime:
+        searchParams.endTime === undefined
+          ? undefined
+          : new Date(searchParams.endTime),
+      timePreset: searchParams.timePreset,
       ...(searchParams.channel
         ? { channel: String(searchParams.channel) }
         : {}),
     }
-    const next: TaskLogsFilters =
-      props.logCategory === 'drawing'
-        ? {
-            ...baseFilters,
-            ...(searchParams.filter ? { mjId: searchParams.filter } : {}),
-          }
-        : {
-            ...baseFilters,
-            ...(searchParams.filter ? { taskId: searchParams.filter } : {}),
-          }
-
-    setFilters(next)
+    return setFilterValue(
+      baseFilters,
+      props.logCategory,
+      searchParams.filter ?? ''
+    )
   }, [
     props.logCategory,
     searchParams.startTime,
     searchParams.endTime,
+    searchParams.timePreset,
     searchParams.channel,
     searchParams.filter,
   ])
+  const [draft, setDraft] = useState({
+    source: appliedFilters,
+    filters: appliedFilters,
+  })
+  const filters =
+    draft.source === appliedFilters ? draft.filters : appliedFilters
 
   const handleChange = useCallback(
     (field: keyof TaskLogsFilters, value: Date | string | undefined) => {
-      setFilters((prev) => ({ ...prev, [field]: value }))
+      setDraft({
+        source: appliedFilters,
+        filters: { ...filters, [field]: value },
+      })
     },
-    []
+    [appliedFilters, filters]
   )
 
   const handleApply = useCallback(() => {
@@ -123,15 +125,18 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       search: {
         ...filterParams,
         page: 1,
+        pageSize: searchParams.pageSize,
       },
     })
     queryClient.invalidateQueries({ queryKey: ['logs'] })
-  }, [filters, navigate, props.logCategory, queryClient])
+  }, [filters, navigate, props.logCategory, queryClient, searchParams.pageSize])
 
   const handleReset = useCallback(() => {
-    const { start, end } = getDefaultTimeRange()
-    const resetFilters: TaskLogsFilters = { startTime: start, endTime: end }
-    setFilters(resetFilters)
+    const { start, end } = resolveTimeRangePreset('today')
+    setDraft({
+      source: appliedFilters,
+      filters: { startTime: start, endTime: end, timePreset: 'today' },
+    })
 
     navigate({
       to: '/usage-logs/$section',
@@ -140,10 +145,11 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
         page: 1,
         startTime: start.getTime(),
         endTime: end.getTime(),
+        timePreset: 'today',
       },
     })
     queryClient.invalidateQueries({ queryKey: ['logs'] })
-  }, [navigate, props.logCategory, queryClient])
+  }, [appliedFilters, navigate, props.logCategory, queryClient])
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -154,9 +160,12 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
 
   const handleFilterChange = useCallback(
     (value: string) => {
-      setFilters((prev) => setFilterValue(prev, props.logCategory, value))
+      setDraft({
+        source: appliedFilters,
+        filters: setFilterValue(filters, props.logCategory, value),
+      })
     },
-    [props.logCategory]
+    [appliedFilters, filters, props.logCategory]
   )
 
   const filterValue = getFilterValue(filters, props.logCategory)
@@ -170,9 +179,17 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       <CompactDateTimeRangePicker
         start={filters.startTime}
         end={filters.endTime}
-        onChange={({ start, end }) => {
-          handleChange('startTime', start)
-          handleChange('endTime', end)
+        preset={filters.timePreset}
+        onChange={({ start, end, preset }) => {
+          setDraft({
+            source: appliedFilters,
+            filters: {
+              ...filters,
+              startTime: start,
+              endTime: end,
+              timePreset: preset,
+            },
+          })
         }}
       />
     </LogsFilterField>
@@ -217,7 +234,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
         </>
       }
       mobileFilterCount={[filterValue, filters.channel].filter(Boolean).length}
-      hasActiveFilters={hasAdditionalFilters}
+      hasActiveFilters={hasAdditionalFilters || filters.timePreset !== 'today'}
       onSearch={handleApply}
       searchLoading={fetchingLogs > 0}
       onReset={handleReset}

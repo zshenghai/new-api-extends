@@ -25,6 +25,7 @@ export {
   getSavedChartPreferences,
   saveChartPreferences,
   buildDefaultDashboardFilters,
+  isDashboardTimeRangePreset,
 } from './filters'
 export {
   getLatencyColorClass,

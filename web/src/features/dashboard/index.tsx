@@ -31,6 +31,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { resolveTimeRangePreset } from '@/lib/extend-time-range-presets'
 import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
@@ -38,12 +39,10 @@ import { useAuthStore } from '@/stores/auth-store'
 import { ModelsChartPreferences } from './components/models/models-chart-preferences'
 import { ModelsFilter } from './components/models/models-filter-dialog'
 import { OverviewDashboard } from './components/overview/overview-dashboard'
-import { DEFAULT_TIME_GRANULARITY } from './constants'
+import { DEFAULT_TIME_GRANULARITY, EMPTY_DASHBOARD_FILTERS } from './constants'
 import {
   buildDefaultDashboardFilters,
-  getDefaultDays,
   getSavedChartPreferences,
-  getSavedGranularity,
   saveChartPreferences,
 } from './lib'
 import {
@@ -208,19 +207,27 @@ export function Dashboard() {
   const [dataLoading, setDataLoading] = useState(false)
   const [chartPreferences, setChartPreferences] =
     useState<DashboardChartPreferences>(() => getSavedChartPreferences())
-  const [modelFilters, setModelFilters] = useState<DashboardFilters>(() =>
-    buildDefaultDashboardFilters(getSavedChartPreferences())
-  )
-  const [userChartsFilters, setUserChartsFilters] = useState<UserChartsFilters>(
-    () => {
-      const granularity = getSavedGranularity()
-      return {
-        timeGranularity: granularity,
-        selectedRange: getDefaultDays(granularity),
-        topUserLimit: 10,
-      }
+  const [appliedModelFilters, setModelFilters] = useState<DashboardFilters>()
+  const modelSectionActive =
+    activeSection === 'models' || activeSection === 'flow'
+  const modelFilters = useMemo(() => {
+    if (appliedModelFilters) return appliedModelFilters
+    return modelSectionActive
+      ? buildDefaultDashboardFilters(chartPreferences)
+      : EMPTY_DASHBOARD_FILTERS
+  }, [appliedModelFilters, chartPreferences, modelSectionActive])
+  const [appliedUserFilters, setUserChartsFilters] =
+    useState<UserChartsFilters>()
+  const userSectionActive = activeSection === 'users'
+  const userChartsFilters = useMemo(() => {
+    if (appliedUserFilters || !userSectionActive) return appliedUserFilters
+    return {
+      timeGranularity: chartPreferences.defaultTimeGranularity,
+      selectedRange: chartPreferences.defaultTimeRange,
+      timeRange: resolveTimeRangePreset(chartPreferences.defaultTimeRange),
+      topUserLimit: 10,
     }
-  )
+  }, [appliedUserFilters, chartPreferences, userSectionActive])
   const [flowSensitiveVisible, setFlowSensitiveVisible] = useState(true)
 
   const handleFilterChange = useCallback((filters: DashboardFilters) => {
@@ -228,7 +235,12 @@ export function Dashboard() {
   }, [])
 
   const handleResetFilters = useCallback(() => {
-    setModelFilters(buildDefaultDashboardFilters(chartPreferences))
+    setModelFilters(
+      buildDefaultDashboardFilters({
+        ...chartPreferences,
+        defaultTimeRange: 'today',
+      })
+    )
   }, [chartPreferences])
 
   const handleDataUpdate = useCallback(
@@ -276,7 +288,6 @@ export function Dashboard() {
           onPreferencesChange={handleChartPreferencesChange}
         />
         <ModelsFilter
-          preferences={chartPreferences}
           currentFilters={modelFilters}
           onFilterChange={handleFilterChange}
           onReset={handleResetFilters}
@@ -311,7 +322,6 @@ export function Dashboard() {
           </TooltipContent>
         </Tooltip>
         <ModelsFilter
-          preferences={chartPreferences}
           currentFilters={modelFilters}
           onFilterChange={handleFilterChange}
           onReset={handleResetFilters}
@@ -396,7 +406,7 @@ export function Dashboard() {
               </FadeIn>
             </>
           )}
-          {activeSection === 'users' && (
+          {userSectionActive && userChartsFilters && (
             <FadeIn>
               <Suspense fallback={<ModelChartsFallback />}>
                 <LazyUserCharts

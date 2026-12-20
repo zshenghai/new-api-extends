@@ -22,26 +22,25 @@ import { Users, Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useState, useRef, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useTheme } from '@/context/theme-provider'
 import { getUserQuotaDataByUsers } from '@/features/dashboard/api'
-import {
-  TIME_GRANULARITY_OPTIONS,
-  TIME_RANGE_PRESETS,
-} from '@/features/dashboard/constants'
-import {
-  getDefaultDays,
-  saveGranularity,
-  processUserChartData,
-} from '@/features/dashboard/lib'
+import { TIME_GRANULARITY_OPTIONS } from '@/features/dashboard/constants'
+import { saveGranularity, processUserChartData } from '@/features/dashboard/lib'
 import type {
   ProcessedUserChartData,
   UserChartsFilters,
 } from '@/features/dashboard/types'
+import {
+  DASHBOARD_TIME_RANGE_PRESETS,
+  resolveTimeRangePreset,
+  type DashboardTimeRangePreset,
+} from '@/lib/extend-time-range-presets'
 import { requireServerSuccess } from '@/lib/server-error-message'
-import { getRollingDateRange, type TimeGranularity } from '@/lib/time'
+import { dateToUnixTimestamp, type TimeGranularity } from '@/lib/time'
 import { VCHART_OPTION } from '@/lib/vchart'
 
 let themeManagerPromise: Promise<
@@ -81,23 +80,24 @@ export function UserCharts(props: UserChartsProps) {
   >(null)
 
   // The selection is owned by the dashboard parent so it persists across
-  // sub-section switches; the rolling window is derived from the chosen range.
+  // sub-section switches.
   const timeGranularity = props.filters.timeGranularity
   const selectedRange = props.filters.selectedRange
   const topUserLimit = props.filters.topUserLimit
   const onFiltersChange = props.onFiltersChange
 
-  const timeRange = useMemo(() => {
-    const { start, end } = getRollingDateRange(selectedRange)
-    return {
-      start_timestamp: Math.floor(start.getTime() / 1000),
-      end_timestamp: Math.floor(end.getTime() / 1000),
-    }
-  }, [selectedRange])
+  const timeRange = {
+    start_timestamp: dateToUnixTimestamp(props.filters.timeRange.start),
+    end_timestamp: dateToUnixTimestamp(props.filters.timeRange.end),
+  }
 
   const handleRangeChange = useCallback(
-    (days: number) => {
-      onFiltersChange({ ...props.filters, selectedRange: days })
+    (range: DashboardTimeRangePreset) => {
+      onFiltersChange({
+        ...props.filters,
+        selectedRange: range,
+        timeRange: resolveTimeRangePreset(range),
+      })
     },
     [onFiltersChange, props.filters]
   )
@@ -105,11 +105,7 @@ export function UserCharts(props: UserChartsProps) {
   const handleGranularityChange = useCallback(
     (g: TimeGranularity) => {
       saveGranularity(g)
-      onFiltersChange({
-        ...props.filters,
-        timeGranularity: g,
-        selectedRange: getDefaultDays(g),
-      })
+      onFiltersChange({ ...props.filters, timeGranularity: g })
     },
     [onFiltersChange, props.filters]
   )
@@ -158,25 +154,26 @@ export function UserCharts(props: UserChartsProps) {
 
   return (
     <div className='space-y-3'>
-      <div className='flex items-center gap-1.5 overflow-x-auto pb-1 sm:gap-2'>
-        <Tabs
-          value={String(selectedRange)}
-          onValueChange={(value) => handleRangeChange(Number(value))}
-          className='shrink-0'
-        >
-          <TabsList>
-            {TIME_RANGE_PRESETS.map((preset) => (
-              <TabsTrigger
-                key={preset.days}
-                value={String(preset.days)}
-                className='px-2.5 text-xs'
-              >
-                {t(preset.label)}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+      <div
+        role='group'
+        aria-label={t('Date Range')}
+        className='flex flex-wrap gap-1.5'
+      >
+        {DASHBOARD_TIME_RANGE_PRESETS.map((preset) => (
+          <Button
+            key={preset.value}
+            type='button'
+            size='sm'
+            variant={selectedRange === preset.value ? 'default' : 'outline'}
+            aria-pressed={selectedRange === preset.value}
+            onClick={() => handleRangeChange(preset.value)}
+          >
+            {t(preset.label)}
+          </Button>
+        ))}
+      </div>
 
+      <div className='flex items-center gap-1.5 overflow-x-auto pb-1 sm:gap-2'>
         <Tabs
           value={timeGranularity}
           onValueChange={(value) =>

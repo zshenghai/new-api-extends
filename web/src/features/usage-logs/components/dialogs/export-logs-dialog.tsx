@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { getRouteApi } from '@tanstack/react-router'
 import { Loader2 } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -26,7 +25,9 @@ import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { useStatus } from '@/hooks/use-status'
 import dayjs from '@/lib/dayjs'
+import { resolveTimeRangePreset } from '@/lib/extend-time-range-presets'
 import { handleServerError } from '@/lib/handle-server-error'
+import { dateToUnixTimestamp } from '@/lib/time'
 
 import { exportLogs } from '../../api'
 import {
@@ -35,12 +36,15 @@ import {
   getLogCsvRow,
   toCsvLine,
 } from '../../lib/export'
-import { buildApiParams, getDefaultTimeRange } from '../../lib/utils'
-import { CompactDateTimeRangePicker } from '../compact-date-time-range-picker'
+import { buildApiParams } from '../../lib/utils'
+import {
+  CompactDateTimeRangePicker,
+  type LogTimeRangeSelection,
+} from '../compact-date-time-range-picker'
+import { useAppliedLogSearch } from '../extend-use-applied-log-search'
 import { useLogsViewScope } from '../usage-logs-provider'
 
-const route = getRouteApi('/_authenticated/usage-logs/$section')
-const DAY_MS = 24 * 60 * 60 * 1000
+const DAY_SECONDS = 24 * 60 * 60
 const DEFAULT_MAX_RANGE_DAYS = 365
 
 /**
@@ -50,43 +54,50 @@ const DEFAULT_MAX_RANGE_DAYS = 365
  */
 export function ExportLogsDialog() {
   const { t } = useTranslation()
-  const searchParams = route.useSearch()
+  const searchParams = useAppliedLogSearch()
   const { canManageScope, isAdminView } = useLogsViewScope()
   const { status } = useStatus()
   const [open, setOpen] = useState(false)
-  const [range, setRange] = useState<{ start?: Date; end?: Date }>({})
+  const [range, setRange] = useState<LogTimeRangeSelection>({})
+  const [validationTime, setValidationTime] = useState(0)
   const [exportedCount, setExportedCount] = useState<number | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
   if (!canManageScope && status?.log_export_enabled === false) return null
 
   const maxDays = status?.log_max_range_days || DEFAULT_MAX_RANGE_DAYS
-  const startMs = range.start?.getTime()
-  const endMs = range.end?.getTime()
-  let rangeError: string | null = null
-  if (startMs !== undefined && endMs !== undefined) {
-    if (endMs < startMs) {
-      rangeError = t('End time must be after start time')
-    } else if (Math.min(endMs, Date.now()) - startMs > maxDays * DAY_MS) {
-      rangeError = t('The time range cannot exceed {{days}} days', {
+  const getRangeError = (
+    { start, end }: LogTimeRangeSelection,
+    now: number
+  ) => {
+    if (!start || !end) return null
+    if (end < start) return t('End time must be after start time')
+    const effectiveEnd = Math.min(dateToUnixTimestamp(end), now)
+    if (effectiveEnd - dateToUnixTimestamp(start) > maxDays * DAY_SECONDS) {
+      return t('The time range cannot exceed {{days}} days', {
         days: maxDays,
       })
     }
+    return null
   }
+  const rangeError = getRangeError(range, validationTime)
   const exporting = exportedCount !== null
-  const canExport =
-    startMs !== undefined && endMs !== undefined && !rangeError && !exporting
+  const canExport = Boolean(
+    range.start && range.end && !rangeError && !exporting
+  )
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
-      const defaults = getDefaultTimeRange()
+      setValidationTime(Math.floor(Date.now() / 1000))
       setRange({
-        start: searchParams.startTime
-          ? new Date(searchParams.startTime)
-          : defaults.start,
-        end: searchParams.endTime
-          ? new Date(searchParams.endTime)
-          : defaults.end,
+        start:
+          searchParams.startTime === undefined
+            ? undefined
+            : new Date(searchParams.startTime),
+        end:
+          searchParams.endTime === undefined
+            ? undefined
+            : new Date(searchParams.endTime),
       })
     } else {
       abortRef.current?.abort()
@@ -95,7 +106,16 @@ export function ExportLogsDialog() {
   }
 
   const handleExport = async () => {
-    if (!range.start || !range.end) return
+    const selected = range.preset
+      ? { ...resolveTimeRangePreset(range.preset), preset: range.preset }
+      : range
+    if (!selected.start || !selected.end) return
+    const now = Math.floor(Date.now() / 1000)
+    if (getRangeError(selected, now)) {
+      setValidationTime(now)
+      setRange(selected)
+      return
+    }
     const controller = new AbortController()
     abortRef.current = controller
     const lines = [toCsvLine(getLogCsvHeader(isAdminView, t))]
@@ -111,8 +131,8 @@ export function ExportLogsDialog() {
           }),
           p: undefined,
           page_size: undefined,
-          start_timestamp: Math.floor(range.start.getTime() / 1000),
-          end_timestamp: Math.floor(range.end.getTime() / 1000),
+          start_timestamp: dateToUnixTimestamp(selected.start),
+          end_timestamp: dateToUnixTimestamp(selected.end),
         },
         isAdminView,
         {
@@ -124,7 +144,7 @@ export function ExportLogsDialog() {
         }
       )
       downloadCsv(
-        `usage-logs-${dayjs(range.start).format('YYYYMMDD')}-${dayjs(range.end).format('YYYYMMDD')}.csv`,
+        `usage-logs-${dayjs(selected.start).format('YYYYMMDD')}-${dayjs(selected.end).format('YYYYMMDD')}.csv`,
         lines
       )
       toast.success(t('Exported {{count}} logs', { count }))
@@ -177,7 +197,11 @@ export function ExportLogsDialog() {
         <CompactDateTimeRangePicker
           start={range.start}
           end={range.end}
-          onChange={setRange}
+          preset={range.preset}
+          onChange={(selection) => {
+            setValidationTime(Math.floor(Date.now() / 1000))
+            setRange(selection)
+          }}
         />
         {rangeError && (
           <p role='alert' className='text-destructive text-sm'>

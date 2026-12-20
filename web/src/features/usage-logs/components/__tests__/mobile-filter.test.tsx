@@ -24,6 +24,8 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
+// These fixtures exercise real table layout and filters.
+/* oxlint-disable react/incompatible-library */
 import { getCoreRowModel, useReactTable } from '@tanstack/react-table'
 import {
   render,
@@ -37,6 +39,7 @@ import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { SectionPageLayout } from '@/components/layout'
 import zhTW from '@/i18n/locales/zh-TW.json'
 import zh from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
@@ -45,6 +48,7 @@ import { CommonLogsFilterBar } from '../common-logs-filter-bar'
 import { CompactDateTimeRangePicker } from '../compact-date-time-range-picker'
 import { LogsFilterToolbar } from '../logs-filter-toolbar'
 import { UsageLogsProvider } from '../usage-logs-provider'
+import { UsageLogsTable } from '../usage-logs-table'
 
 const captureDescriptor = Object.getOwnPropertyDescriptor(
   HTMLElement.prototype,
@@ -70,24 +74,34 @@ function Fixture() {
     </UsageLogsProvider>
   )
 }
-async function renderMobileFilter() {
+async function renderMobileFilter(withTable = false) {
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
-    matches: query === '(max-width: 640px)',
+    matches: query === '(max-width: 640px)' || original(query).matches,
   }))
-  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
-    data: {
-      success: true,
-      data: url === '/api/user/self/groups' ? {} : { quota: 0, rpm: 0, tpm: 0 },
-    },
-  }))
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    let data: object = { quota: 0, rpm: 0, tpm: 0 }
+    if (url.startsWith('/api/log/self?')) data = { items: [], total: 250 }
+    if (url === '/api/user/self/groups') data = {}
+    return { data: { success: true, data } }
+  })
   const root = createRootRoute()
   const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
   const logs = createRoute({
     getParentRoute: () => auth,
     path: '/usage-logs/$section',
-    component: Fixture,
+    component: withTable
+      ? () => (
+          <UsageLogsProvider>
+            <SectionPageLayout>
+              <SectionPageLayout.Content>
+                <UsageLogsTable logCategory='common' />
+              </SectionPageLayout.Content>
+            </SectionPageLayout>
+          </UsageLogsProvider>
+        )
+      : Fixture,
     validateSearch: (search: Record<string, unknown>) => search,
   })
   const router = createRouter({
@@ -144,6 +158,72 @@ it('applies the selected mobile date range directly and resets pagination while 
       endTime: new Date('2026-09-08T17:45').getTime(),
     })
   )
+})
+
+it('keeps list, stats and export on the applied default through midnight and refreshes on Search', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 11, 20, 23, 45))
+  const router = await renderMobileFilter(true)
+  const user = userEvent.setup()
+  const expectRequest = (path: string, search: Record<string, string>) => {
+    const calls = vi.mocked(api.get).mock.calls
+    const request = calls.find(([url]) => {
+      const parsed = new URL(url, 'https://test.invalid')
+      return (
+        parsed.pathname === path &&
+        Object.entries(search).every(
+          ([key, value]) => parsed.searchParams.get(key) === value
+        )
+      )
+    })
+    expect(request).toBeDefined()
+  }
+  const originalRange = {
+    start_timestamp: String(new Date(2026, 11, 20).getTime() / 1000),
+    end_timestamp: String(new Date(2026, 11, 20, 23, 45).getTime() / 1000),
+  }
+  await waitFor(() => {
+    expectRequest('/api/log/self', {
+      ...originalRange,
+      p: '3',
+      group: 'default',
+    })
+    expectRequest('/api/log/self/stat', { ...originalRange, group: 'default' })
+  })
+
+  vi.setSystemTime(new Date(2026, 11, 21, 0, 15))
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+  await waitFor(() =>
+    expectRequest('/api/log/self', { ...originalRange, p: '4' })
+  )
+  await user.click(screen.getByRole('button', { name: 'Export' }))
+  const exportDialog = await screen.findByRole('dialog', {
+    name: 'Export logs',
+  })
+  expect(
+    within(exportDialog).getByRole('button', {
+      name: '2026-12-20 00:00:00 ~ 2026-12-20 23:45:00',
+    })
+  ).toBeVisible()
+  await user.click(within(exportDialog).getByRole('button', { name: 'Cancel' }))
+  await user.click(screen.getByRole('button', { name: 'Search' }))
+
+  const refreshed = {
+    startTime: new Date(2026, 11, 21).getTime(),
+    endTime: new Date(2026, 11, 21, 0, 15).getTime(),
+  }
+  await waitFor(() => {
+    expect(router.state.location.search).toMatchObject({
+      ...refreshed,
+      page: 1,
+      group: 'default',
+    })
+    expectRequest('/api/log/self', {
+      p: '1',
+      start_timestamp: String(refreshed.startTime / 1000),
+      end_timestamp: String(refreshed.endTime / 1000),
+    })
+  })
 })
 
 it('applies mobile drawer filters only when Search is pressed', async () => {
@@ -287,7 +367,7 @@ it.each([
   { language: 'zh', resources: zh.translation },
   { language: 'zh-TW', resources: zhTW.translation },
 ])(
-  'labels the calendar-month preset as 本月 in $language and selects the complete month',
+  'labels the calendar-month preset as 本月 in $language and ends at the query time',
   async ({ language, resources }) => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(2026, 8, 8, 12))
@@ -308,26 +388,30 @@ it.each([
     await user.click(preset)
     expect(onChange).toHaveBeenCalledWith({
       start: new Date(2026, 8, 1),
-      end: new Date(2026, 8, 30, 23, 59, 59, 999),
+      end: new Date(2026, 8, 8, 12),
+      preset: 'this-month',
     })
   }
 )
 
-it('keeps the seconds of the current range when it is confirmed again', async () => {
+it('keeps fractional seconds at the unedited end when the start is changed', async () => {
   const user = userEvent.setup()
   const onChange = vi.fn()
   render(
     <CompactDateTimeRangePicker
       start={new Date(2026, 8, 7, 9, 30, 15)}
-      end={new Date(2026, 8, 8, 17, 45, 59)}
+      end={new Date(2026, 8, 8, 17, 45, 59, 999)}
       onChange={onChange}
     />
   )
   await user.click(screen.getByRole('button', { name: /^2026/ }))
+  fireEvent.change(screen.getByLabelText('Start Time'), {
+    target: { value: '2026-09-07T10:30:15' },
+  })
   await user.click(screen.getByRole('button', { name: 'Confirm' }))
   expect(onChange).toHaveBeenCalledWith({
-    start: new Date(2026, 8, 7, 9, 30, 15),
-    end: new Date(2026, 8, 8, 17, 45, 59),
+    start: new Date(2026, 8, 7, 10, 30, 15),
+    end: new Date(2026, 8, 8, 17, 45, 59, 999),
   })
 })
 

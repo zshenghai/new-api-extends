@@ -82,49 +82,20 @@ export function isPerCallBilling(modelPrice?: number): boolean {
 }
 
 /**
- * Get default time range (today 00:00:00 to now + 1 hour)
- */
-export function getDefaultTimeRange(): { start: Date; end: Date } {
-  const now = new Date()
-  const start = new Date(now)
-  start.setHours(0, 0, 0, 0)
-  const end = new Date(now.getTime() + 3600 * 1000) // +1 hour
-
-  return { start, end }
-}
-
-/**
- * Convert milliseconds timestamp to seconds for API
- */
-function timestampToSeconds(ms: number): number {
-  return Math.floor(ms / 1000)
-}
-
-/**
- * Build time range parameters with default values
- * Shared logic for all log types
+ * Convert the applied URL's Unix milliseconds to the requested API unit.
  */
 function buildTimeRangeParams(
   searchParams: Record<string, unknown>,
   useMilliseconds: boolean
 ): { start_timestamp?: number; end_timestamp?: number } {
-  const hasTimeParams = searchParams.startTime ?? searchParams.endTime
-  const defaultTimeRange = !hasTimeParams ? getDefaultTimeRange() : null
-
-  const convertTimestamp = (timestamp: number) =>
-    useMilliseconds ? timestamp : timestampToSeconds(timestamp)
-
-  const getTimestamp = (paramTime?: unknown, defaultTime?: Date) => {
-    const time = (paramTime as number) || defaultTime?.getTime()
-    return time ? convertTimestamp(time) : undefined
+  const convertTimestamp = (time: unknown) => {
+    if (typeof time !== 'number') return undefined
+    return useMilliseconds ? time : Math.floor(time / 1000)
   }
 
   return {
-    start_timestamp: getTimestamp(
-      searchParams.startTime,
-      defaultTimeRange?.start
-    ),
-    end_timestamp: getTimestamp(searchParams.endTime, defaultTimeRange?.end),
+    start_timestamp: convertTimestamp(searchParams.startTime),
+    end_timestamp: convertTimestamp(searchParams.endTime),
   }
 }
 

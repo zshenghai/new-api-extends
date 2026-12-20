@@ -34,24 +34,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { TIME_GRANULARITY_OPTIONS } from '@/features/dashboard/constants'
+import { cleanFilters } from '@/features/dashboard/lib'
+import type { DashboardFilters } from '@/features/dashboard/types'
 import {
-  TIME_GRANULARITY_OPTIONS,
-  TIME_RANGE_PRESETS,
-} from '@/features/dashboard/constants'
-import {
-  buildDefaultDashboardFilters,
-  cleanFilters,
-} from '@/features/dashboard/lib'
-import type {
-  DashboardChartPreferences,
-  DashboardFilters,
-} from '@/features/dashboard/types'
-import { getRollingDateRange, type TimeGranularity } from '@/lib/time'
-import { cn } from '@/lib/utils'
+  DASHBOARD_TIME_RANGE_PRESETS,
+  resolveTimeRangePreset,
+  type DashboardTimeRangePreset,
+} from '@/lib/extend-time-range-presets'
+import type { TimeGranularity } from '@/lib/time'
 import { useAuthStore } from '@/stores/auth-store'
 
 interface ModelsFilterProps {
-  preferences: DashboardChartPreferences
   // The filters currently applied to the dashboard. The dialog edits a copy of
   // these so reopening it never discards a manually picked range.
   currentFilters: DashboardFilters
@@ -59,27 +53,6 @@ interface ModelsFilterProps {
   onReset: () => void
   titleKey?: string
   descriptionKey?: string
-}
-
-// Quick-range presets imply a sensible granularity (matching the app's
-// range<->granularity pairing), so picking "7 Days" requests daily buckets
-// instead of leaving the granularity on its previous value (e.g. hourly).
-function granularityForRangeDays(days: number): TimeGranularity {
-  if (days <= 1) return 'hour'
-  if (days >= 29) return 'week'
-  return 'day'
-}
-
-// Highlights the matching quick-range button when the applied range spans an
-// exact preset; custom ranges leave every quick button unselected.
-function detectQuickRangeDays(
-  filters: DashboardFilters | undefined
-): number | null {
-  const start = filters?.start_timestamp
-  const end = filters?.end_timestamp
-  if (!start || !end) return null
-  const days = Math.round((end.getTime() - start.getTime()) / 86_400_000)
-  return TIME_RANGE_PRESETS.some((preset) => preset.days === days) ? days : null
 }
 
 /**
@@ -103,44 +76,32 @@ export function ModelsFilter(props: ModelsFilterProps) {
   const isAdmin = user?.role && user.role >= 10
 
   const [open, setOpen] = useState(false)
-  const [filters, setFilters] = useState<DashboardFilters>(
-    () =>
-      props.currentFilters ?? buildDefaultDashboardFilters(props.preferences)
-  )
-  const [selectedRange, setSelectedRange] = useState<number | null>(() =>
-    detectQuickRangeDays(props.currentFilters)
-  )
+  const [filters, setFilters] = useState(props.currentFilters)
 
   const handleOpenChange = (nextOpen: boolean) => {
     // Sync the editing state from the applied filters every time the dialog
     // opens so a previously applied manual range is preserved.
-    if (nextOpen) {
-      const applied =
-        props.currentFilters ?? buildDefaultDashboardFilters(props.preferences)
-      setFilters(applied)
-      setSelectedRange(detectQuickRangeDays(applied))
-    }
+    if (nextOpen) setFilters(props.currentFilters)
     setOpen(nextOpen)
   }
 
   const handleApply = () => {
+    const range = filters.timePreset
+      ? resolveTimeRangePreset(filters.timePreset)
+      : undefined
     props.onFilterChange(
-      cleanFilters(
-        filters as unknown as Record<string, unknown>
-      ) as typeof filters
+      cleanFilters({
+        ...filters,
+        ...(range && {
+          start_timestamp: range.start,
+          end_timestamp: range.end,
+        }),
+      })
     )
     setOpen(false)
   }
 
   const handleReset = () => {
-    const days = props.preferences.defaultTimeRangeDays
-    const { start, end } = getRollingDateRange(days)
-    setFilters({
-      ...buildDefaultDashboardFilters(props.preferences),
-      start_timestamp: start,
-      end_timestamp: end,
-    })
-    setSelectedRange(days)
     props.onReset()
     setOpen(false)
   }
@@ -149,21 +110,33 @@ export function ModelsFilter(props: ModelsFilterProps) {
     field: keyof DashboardFilters,
     value: Date | string | undefined
   ) => {
-    setFilters((prev) => ({ ...prev, [field]: value }))
-    if (field === 'start_timestamp' || field === 'end_timestamp')
-      setSelectedRange(null)
+    setFilters((prev) => ({
+      ...prev,
+      [field]: value,
+      ...(field === 'start_timestamp' || field === 'end_timestamp'
+        ? { timePreset: undefined }
+        : {}),
+    }))
   }
 
-  const handleQuickRange = (days: number) => {
-    const { start, end } = getRollingDateRange(days)
-
+  const handleQuickRange = (timePreset: DashboardTimeRangePreset) => {
+    const { start, end } = resolveTimeRangePreset(timePreset)
+    let timeGranularity: TimeGranularity = 'day'
+    if (timePreset === 'rolling-29d') timeGranularity = 'week'
+    if (
+      timePreset === 'today' ||
+      timePreset === 'yesterday' ||
+      timePreset === 'rolling-1d'
+    ) {
+      timeGranularity = 'hour'
+    }
     setFilters((prev) => ({
       ...prev,
       start_timestamp: start,
       end_timestamp: end,
-      time_granularity: granularityForRangeDays(days),
+      timePreset,
+      time_granularity: timeGranularity,
     }))
-    setSelectedRange(days)
   }
 
   return (
@@ -205,19 +178,17 @@ export function ModelsFilter(props: ModelsFilterProps) {
               <Calendar className='h-4 w-4' />
               {t('Quick Range')}
             </Label>
-            <div className='grid grid-cols-2 gap-2 sm:flex'>
-              {TIME_RANGE_PRESETS.map((range) => (
+            <div className='grid grid-cols-2 gap-2 sm:grid-cols-3'>
+              {DASHBOARD_TIME_RANGE_PRESETS.map((range) => (
                 <Button
-                  key={range.days}
+                  key={range.value}
                   type='button'
                   size='sm'
-                  variant={selectedRange === range.days ? 'default' : 'outline'}
-                  onClick={() => handleQuickRange(range.days)}
-                  className={cn(
-                    'flex-1',
-                    selectedRange === range.days &&
-                      'ring-ring ring-2 ring-offset-2'
-                  )}
+                  aria-pressed={filters.timePreset === range.value}
+                  variant={
+                    filters.timePreset === range.value ? 'default' : 'outline'
+                  }
+                  onClick={() => handleQuickRange(range.value)}
                 >
                   {t(range.label)}
                 </Button>
@@ -257,12 +228,10 @@ export function ModelsFilter(props: ModelsFilterProps) {
           <div className='grid gap-2'>
             <Label htmlFor='time_granularity'>{t('Time Granularity')}</Label>
             <Select
-              items={[
-                ...TIME_GRANULARITY_OPTIONS.map((option) => ({
-                  value: option.value,
-                  label: t(option.label),
-                })),
-              ]}
+              items={TIME_GRANULARITY_OPTIONS.map((option) => ({
+                value: option.value,
+                label: t(option.label),
+              }))}
               value={filters.time_granularity}
               onValueChange={(value) =>
                 handleChange('time_granularity', value as TimeGranularity)

@@ -43,7 +43,6 @@ export {
   isTimingLogType,
   getLogTypeConfig,
   isPerCallBilling,
-  getDefaultTimeRange,
   buildQueryParams,
   buildBaseParams,
   buildApiParams,

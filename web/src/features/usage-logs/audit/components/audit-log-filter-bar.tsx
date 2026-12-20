@@ -20,6 +20,8 @@ import type { Table } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
 
 import { Combobox } from '@/components/ui/combobox'
+import type { LogTimeRangePreset } from '@/lib/extend-time-range-presets'
+import { dateToUnixTimestamp } from '@/lib/time'
 
 import { CompactDateTimeRangePicker } from '../../components/compact-date-time-range-picker'
 import {
@@ -28,6 +30,10 @@ import {
   LogsFilterToolbar,
 } from '../../components/logs-filter-toolbar'
 import type { AuditFilters, AuditLog } from '../api'
+
+export type AuditLogFilterValues = AuditFilters & {
+  timePreset?: LogTimeRangePreset
+}
 
 function AuditFilterSelect(props: {
   label: string
@@ -52,8 +58,8 @@ function AuditFilterSelect(props: {
 
 export function AuditLogFilterBar(props: {
   table: Table<AuditLog>
-  filters: AuditFilters
-  onChange: (patch: Partial<AuditFilters>) => void
+  filters: AuditLogFilterValues
+  onChange: (patch: Partial<AuditLogFilterValues>) => void
   scope: 'all' | 'self'
   accessOnly?: boolean
   tokenScope: string
@@ -78,12 +84,12 @@ export function AuditLogFilterBar(props: {
             ? undefined
             : new Date(props.filters.end_timestamp * 1000)
         }
-        onChange={({ start, end }) =>
+        preset={props.filters.timePreset}
+        onChange={({ start, end, preset }) =>
           props.onChange({
-            start_timestamp: start
-              ? Math.floor(start.getTime() / 1000)
-              : undefined,
-            end_timestamp: end ? Math.floor(end.getTime() / 1000) : undefined,
+            start_timestamp: start ? dateToUnixTimestamp(start) : undefined,
+            end_timestamp: end ? dateToUnixTimestamp(end) : undefined,
+            timePreset: preset,
           })
         }
       />

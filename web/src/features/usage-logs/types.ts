@@ -21,6 +21,7 @@ For commercial licensing, please contact support@quantumnous.com
  */
 import type { RequestRuleTrace } from '@/features/pricing/lib/billing-expr'
 import type { PolicyEvent } from '@/features/system-settings/request-policies/api'
+import type { LogTimeRangePreset } from '@/lib/extend-time-range-presets'
 import type { LocalizedTextValue } from '@/lib/localized-text'
 
 import type { UsageLog } from './data/schema'
@@ -43,6 +44,7 @@ export type LogCategory = 'common' | 'drawing' | 'task'
 export interface CommonFilters {
   startTime?: Date
   endTime?: Date
+  timePreset?: LogTimeRangePreset
   channel?: string
 }
 

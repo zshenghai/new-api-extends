@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { DashboardTimeRangePreset } from '@/lib/extend-time-range-presets'
 import type { TimeGranularity } from '@/lib/time'
 
 // ============================================================================
@@ -189,6 +190,7 @@ export interface UptimeGroupResult {
 export interface DashboardFilters {
   start_timestamp?: Date
   end_timestamp?: Date
+  timePreset?: DashboardTimeRangePreset
   time_granularity?: TimeGranularity
   username?: string
 }
@@ -200,7 +202,7 @@ export type ModelAnalyticsChartTab = 'trend' | 'proportion' | 'top'
 export interface DashboardChartPreferences {
   consumptionDistributionChart: ConsumptionDistributionChartType
   modelAnalyticsChart: ModelAnalyticsChartTab
-  defaultTimeRangeDays: number
+  defaultTimeRange: DashboardTimeRangePreset
   defaultTimeGranularity: TimeGranularity
 }
 
@@ -208,7 +210,8 @@ export interface DashboardChartPreferences {
 // switching between dashboard sub-sections, matching the model/flow filters.
 export interface UserChartsFilters {
   timeGranularity: TimeGranularity
-  selectedRange: number
+  selectedRange: DashboardTimeRangePreset
+  timeRange: { start: Date; end: Date }
   topUserLimit: number
 }
 

@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { resolveTimeRangePreset } from '@/lib/extend-time-range-presets'
+
 /**
  * Utility functions for usage logs filters
  */
@@ -39,9 +41,13 @@ export function buildSearchParams(
   filters: LogFilters,
   logCategory: LogCategory
 ): Record<string, unknown> {
+  const range = filters.timePreset
+    ? resolveTimeRangePreset(filters.timePreset)
+    : { start: filters.startTime, end: filters.endTime }
   const baseParams: Record<string, unknown> = {
-    ...(filters.startTime && { startTime: filters.startTime.getTime() }),
-    ...(filters.endTime && { endTime: filters.endTime.getTime() }),
+    ...(range.start && { startTime: range.start.getTime() }),
+    ...(range.end && { endTime: range.end.getTime() }),
+    ...(filters.timePreset && { timePreset: filters.timePreset }),
     ...(filters.channel && { channel: filters.channel }),
   }
 

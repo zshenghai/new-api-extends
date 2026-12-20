@@ -402,6 +402,7 @@ beforeEach(() => {
   })
 })
 afterEach(() => {
+  vi.useRealTimers()
   cleanup()
   useAuthStore.getState().auth.reset()
   vi.restoreAllMocks()
@@ -421,6 +422,42 @@ function renderViewer(scope: 'all' | 'self' = 'self') {
     </QueryClientProvider>
   )
 }
+
+it('leaves audit dates unrestricted until a preset is applied and clears them on reset', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2026, 11, 20, 15, 30))
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { items: [], total: 0 } },
+  })
+  renderViewer()
+  const user = userEvent.setup()
+  await waitFor(() =>
+    expect(get).toHaveBeenLastCalledWith('/api/audit/self', {
+      params: { p: 1, page_size: 20, category: 'access_token' },
+    })
+  )
+
+  await user.click(screen.getByRole('button', { name: 'Date Range' }))
+  await user.click(screen.getByRole('button', { name: 'Last week' }))
+  await waitFor(() =>
+    expect(get).toHaveBeenLastCalledWith('/api/audit/self', {
+      params: {
+        p: 1,
+        page_size: 20,
+        category: 'access_token',
+        start_timestamp: new Date(2026, 11, 7).getTime() / 1000,
+        end_timestamp: new Date(2026, 11, 14).getTime() / 1000 - 1,
+      },
+    })
+  )
+  await user.click(screen.getByRole('button', { name: 'Reset' }))
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled()
+    expect(get).toHaveBeenLastCalledWith('/api/audit/self', {
+      params: { p: 1, page_size: 20, category: 'access_token' },
+    })
+  })
+})
 
 it('filters own access history by result, generation and time and resets pagination', async () => {
   const get = vi.spyOn(api, 'get').mockResolvedValue({

@@ -24,12 +24,17 @@ import { useTranslation } from 'react-i18next'
 import { DataTablePage, useDataTable } from '@/components/data-table'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { resolveTimeRangePreset } from '@/lib/extend-time-range-presets'
 import { requireServerSuccess } from '@/lib/server-error-message'
+import { dateToUnixTimestamp } from '@/lib/time'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { getAuditLogs, type AuditFilters, type AuditLog } from '../api'
+import { getAuditLogs, type AuditLog } from '../api'
 import { useAuditLogColumns } from './audit-log-columns'
-import { AuditLogFilterBar } from './audit-log-filter-bar'
+import {
+  AuditLogFilterBar,
+  type AuditLogFilterValues,
+} from './audit-log-filter-bar'
 
 const EMPTY_LOGS: AuditLog[] = []
 
@@ -43,10 +48,13 @@ export function AuditLogViewer(props: {
 }) {
   const { t } = useTranslation()
   const userId = useAuthStore((state) => state.auth.user?.id)
-  const [filters, setFilters] = useState<AuditFilters>({ p: 1, page_size: 20 })
+  const [filters, setFilters] = useState<AuditLogFilterValues>({
+    p: 1,
+    page_size: 20,
+  })
   const defaultTokenScope = props.defaultTokenScope ?? 'all'
   const [tokenScope, setTokenScope] = useState<string>(defaultTokenScope)
-  const params = { ...filters }
+  const { timePreset, ...params } = filters
   if (props.accessOnly) params.category = 'access_token'
   if (tokenScope === 'current') params.token_ref = props.currentTokenRef
   if (tokenScope === 'historical') {
@@ -105,8 +113,25 @@ export function AuditLogViewer(props: {
     manualFiltering: true,
     manualPagination: true,
   })
-  const update = (patch: Partial<AuditFilters>) =>
+  const update = (patch: Partial<AuditLogFilterValues>) =>
     setFilters((previous) => ({ ...previous, ...patch, p: 1 }))
+
+  const handleSearch = () => {
+    if (invalidRange || !canQuery) return
+    if (timePreset) {
+      const { start, end } = resolveTimeRangePreset(timePreset)
+      const start_timestamp = dateToUnixTimestamp(start)
+      const end_timestamp = dateToUnixTimestamp(end)
+      if (
+        start_timestamp !== filters.start_timestamp ||
+        end_timestamp !== filters.end_timestamp
+      ) {
+        update({ start_timestamp, end_timestamp })
+        return
+      }
+    }
+    void query.refetch()
+  }
 
   return (
     <div className='flex h-full min-h-0 flex-col'>
@@ -140,9 +165,7 @@ export function AuditLogViewer(props: {
                 update({})
               }}
               isFetching={query.isFetching}
-              onSearch={() => {
-                if (!invalidRange && canQuery) void query.refetch()
-              }}
+              onSearch={handleSearch}
               onReset={() => {
                 setTokenScope(defaultTokenScope)
                 setFilters({ p: 1, page_size: filters.page_size })

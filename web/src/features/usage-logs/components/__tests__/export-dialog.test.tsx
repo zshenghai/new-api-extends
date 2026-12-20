@@ -58,6 +58,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   cleanup()
   Reflect.deleteProperty(URL, 'createObjectURL')
   Reflect.deleteProperty(URL, 'revokeObjectURL')
@@ -122,6 +123,27 @@ function mockExportResponse(lines: unknown[]) {
 const recentRange = () => ({
   startTime: Date.now() - DAY_MS,
   endTime: Date.now(),
+})
+
+it('rejects a 31-day previous month under a 30-day export limit and keeps the list range', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(2027, 0, 5, 12))
+  const search = { ...recentRange(), model: 'gpt-4o' }
+  const router = renderExport({
+    role: ROLE.ADMIN,
+    status: { log_max_range_days: 30 },
+    search,
+  })
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Export' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Export logs' }))
+  await user.click(dialog.getByRole('button', { name: /^2027/ }))
+  await user.click(screen.getByRole('button', { name: 'Last month' }))
+  expect(dialog.getByRole('alert')).toHaveTextContent(
+    'The time range cannot exceed 30 days'
+  )
+  expect(dialog.getByRole('button', { name: 'Export' })).toBeDisabled()
+  expect(router.state.location.search).toMatchObject(search)
 })
 
 it('hides Export from users when the administrator turned user export off', async () => {

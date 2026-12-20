@@ -22,7 +22,6 @@ import {
   DEFAULT_TIME_GRANULARITY,
   EMPTY_DASHBOARD_FILTERS,
   TIME_GRANULARITY_STORAGE_KEY,
-  TIME_RANGE_PRESETS,
   TIME_RANGE_BY_GRANULARITY,
 } from '@/features/dashboard/constants'
 import type {
@@ -31,7 +30,13 @@ import type {
   DashboardFilters,
   ModelAnalyticsChartTab,
 } from '@/features/dashboard/types'
-import { getRollingDateRange, type TimeGranularity } from '@/lib/time'
+import {
+  DASHBOARD_ROLLING_RANGES,
+  DASHBOARD_TIME_RANGE_PRESETS,
+  resolveTimeRangePreset,
+  type DashboardTimeRangePreset,
+} from '@/lib/extend-time-range-presets'
+import type { TimeGranularity } from '@/lib/time'
 
 function isTimeGranularity(value: unknown): value is TimeGranularity {
   return value === 'hour' || value === 'day' || value === 'week'
@@ -55,8 +60,10 @@ function isModelAnalyticsChartTab(
   return value === 'trend' || value === 'proportion' || value === 'top'
 }
 
-function isTimeRangePresetDays(value: unknown): value is number {
-  return TIME_RANGE_PRESETS.some((preset) => preset.days === value)
+export function isDashboardTimeRangePreset(
+  value: unknown
+): value is DashboardTimeRangePreset {
+  return DASHBOARD_TIME_RANGE_PRESETS.some((preset) => preset.value === value)
 }
 
 export function cleanFilters<T extends Record<string, unknown>>(
@@ -103,7 +110,14 @@ export function getSavedChartPreferences(): DashboardChartPreferences {
     const raw = localStorage.getItem(DASHBOARD_CHART_PREFERENCES_STORAGE_KEY)
     if (!raw) return fallbackPreferences
 
-    const parsed = JSON.parse(raw) as Partial<DashboardChartPreferences>
+    const parsed = JSON.parse(raw) as Partial<DashboardChartPreferences> & {
+      defaultTimeRangeDays?: number
+    }
+    // Legacy "1 day" represented both the old system default and user choice.
+    const legacyRange = DASHBOARD_ROLLING_RANGES.find(
+      (preset) =>
+        preset.days !== 1 && preset.days === parsed.defaultTimeRangeDays
+    )
     return {
       consumptionDistributionChart: isConsumptionDistributionChartType(
         parsed.consumptionDistributionChart
@@ -113,9 +127,9 @@ export function getSavedChartPreferences(): DashboardChartPreferences {
       modelAnalyticsChart: isModelAnalyticsChartTab(parsed.modelAnalyticsChart)
         ? parsed.modelAnalyticsChart
         : fallbackPreferences.modelAnalyticsChart,
-      defaultTimeRangeDays: isTimeRangePresetDays(parsed.defaultTimeRangeDays)
-        ? parsed.defaultTimeRangeDays
-        : fallbackPreferences.defaultTimeRangeDays,
+      defaultTimeRange: isDashboardTimeRangePreset(parsed.defaultTimeRange)
+        ? parsed.defaultTimeRange
+        : (legacyRange?.value ?? fallbackPreferences.defaultTimeRange),
       defaultTimeGranularity: isTimeGranularity(parsed.defaultTimeGranularity)
         ? parsed.defaultTimeGranularity
         : fallbackPreferences.defaultTimeGranularity,
@@ -136,18 +150,18 @@ export function saveChartPreferences(
 }
 
 export function getDefaultDays(granularity?: TimeGranularity): number {
-  if (!granularity) return getSavedChartPreferences().defaultTimeRangeDays
   return TIME_RANGE_BY_GRANULARITY[getSavedGranularity(granularity)]
 }
 
 export function buildDefaultDashboardFilters(
   preferences: DashboardChartPreferences = getSavedChartPreferences()
 ): DashboardFilters {
-  const { start, end } = getRollingDateRange(preferences.defaultTimeRangeDays)
+  const { start, end } = resolveTimeRangePreset(preferences.defaultTimeRange)
   return {
     ...EMPTY_DASHBOARD_FILTERS,
     start_timestamp: start,
     end_timestamp: end,
+    timePreset: preferences.defaultTimeRange,
     time_granularity: preferences.defaultTimeGranularity,
   }
 }
