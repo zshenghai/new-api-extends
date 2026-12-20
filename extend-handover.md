@@ -2,7 +2,7 @@
 
 ## 从哪里接手
 
-2026-12-20 交接基线为 `midcloud` 的 `dbfedf872`。该提交已包含官方 `v1.0.0-rc.53`（`014325359`）及销售定价分支的全部改动。后续开发从远端最新 `midcloud` 开始，保留后续提交。无需再合并 `upgrade/rc53`，也不要用较旧的 `main` 覆盖当前分支。
+唯一长期分支及 GitHub 默认分支是 `midcloud`。2026-12-20 交接基线 `3209ffa6c` 已包含官方 `v1.0.0-rc.53`、销售定价和交接文档。以后从最新 `origin/midcloud` 开始，按[分支与版本](extend-maintenance.md#分支与版本)创建和清理临时分支。
 
 | 要做的事 | 先读 |
 |---|---|
@@ -22,10 +22,12 @@ git remote add upstream https://github.com/QuantumNous/new-api.git
 git fetch upstream tag v1.0.0-rc.53
 git status -sb
 git log -1 --oneline
-git merge-base --is-ancestor dbfedf872 HEAD
+git merge-base --is-ancestor 3209ffa6c HEAD
 ```
 
-最后一条退出码为 0 表示包含交接基线。官方标签及个人远端配置不会随分支推送自动复制。升级脚本默认会推送，使用 `--no-push` 时仍会执行本地合并。只读预演可在抓取目标标签后使用 `git merge-tree --write-tree --name-only midcloud <目标标签>`。
+最后一条退出码为 0 表示包含交接基线。官方标签及个人远端配置不会随分支推送自动复制。升级脚本在临时分支准备合并，不推送。只读预演可在抓取目标标签后使用 `git merge-tree --write-tree --name-only midcloud <目标标签>`。
+
+旧电脑执行 `git fetch --prune --no-tags origin` 和 `git remote set-head origin -a`，再用 `git branch -vv` 检查。本地没有主线时执行 `git switch --track origin/midcloud`。旧 `main` 或其他分支显示 `gone` 仅说明对应的远端引用已删除。逐条确认没有独有提交或其他工作树占用后，才可在 `midcloud` 上用 `git branch -d <旧分支>` 清理。保留有独有工作的分支。`upstream/*` 属于官方仓库的跟踪引用，不纳入 Fork 的清理范围。
 
 基线使用 Go 1.26.12、Bun 1.4.4。升级后以 [go.mod](go.mod) 和 [web/package.json](web/package.json) 为准。先构建前端，根程序需要嵌入 `web/dist`。在无生产连接配置的独立终端中逐条执行，任一步失败先排查。
 
@@ -43,7 +45,7 @@ go test ./model ./router ./controller ./relay ./service -run 'Sale|ClickHouse|Re
 
 ## 下一步
 
-销售定价和新 Key 默认路由已经合入。上次核查时生产仍运行官方 rc.52，销售扩展尚未上线。先做日报的消费、退款、任务计数和用户隔离，再接采购成本与毛利。新功能建议从最新 `midcloud` 单独建分支。计费相关工作开始前完整阅读 [计费规则](.agents/rules/billing.md)，前端工作另读 [前端约定](web/AGENTS.md)。
+销售定价和新 Key 默认路由已经合入。上次核查时生产仍运行官方 rc.52，销售扩展尚未上线。先做日报的消费、退款、任务计数和用户隔离，再接采购成本与毛利。计费相关工作开始前完整阅读 [计费规则](.agents/rules/billing.md)，前端工作另读 [前端约定](web/AGENTS.md)。
 
 ## 需要另行保管的资料
 

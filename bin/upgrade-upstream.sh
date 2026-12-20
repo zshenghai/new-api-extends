@@ -1,56 +1,51 @@
 #!/usr/bin/env bash
-# 把上游发行版 tag 合并进锚点分支 midcloud 并推送。
-# 用法: bin/upgrade-upstream.sh [版本tag] [--no-push]
-#   bin/upgrade-upstream.sh                 # 合并上游最新 v* tag
-#   bin/upgrade-upstream.sh v1.0.0-rc.53    # 指定版本
+# 仅准备升级。由 Codex 解决冲突、验证并按 extend-maintenance.md 收尾。
 set -euo pipefail
 
-TARGET_BRANCH=${TARGET_BRANCH:-midcloud}
-UPSTREAM_REMOTE=${UPSTREAM_REMOTE:-upstream}
-ORIGIN_REMOTE=${ORIGIN_REMOTE:-origin}
-
-TAG=""
-PUSH=1
+upstream=${UPSTREAM_REMOTE:-upstream}
+origin=${ORIGIN_REMOTE:-origin}
+tag=
 for arg in "$@"; do
   case "$arg" in
-    --no-push) PUSH=0 ;;
-    -*) echo "未知参数: $arg" >&2; exit 2 ;;
-    *) TAG=$arg ;;
+    --no-push) continue ;; # 兼容旧调用，准备阶段始终不推送
+    v[0-9]*)
+      [[ -z "$tag" ]] || { echo "只能指定一个版本" >&2; exit 2; }
+      tag=$arg
+      ;;
+    *) echo "用法: bash bin/upgrade-upstream.sh [vX.Y.Z[-rc.N]]" >&2; exit 2 ;;
   esac
 done
 
-if [ -n "$(git status --porcelain)" ]; then
-  echo "工作区有未提交改动，先提交或 stash 后再升级。" >&2
+[[ ${TARGET_BRANCH:-midcloud} == midcloud ]] || { echo "主线仅支持 midcloud" >&2; exit 2; }
+status=$(git status --porcelain)
+[[ -z "$status" ]] || { echo "工作区不干净，停止升级" >&2; exit 1; }
+[[ $(git branch --show-current) == midcloud ]] || { echo "请先切换到 midcloud" >&2; exit 1; }
+
+if [[ -z "$tag" ]]; then
+  # 仅从上游选版。同一版本的正式版排在 rc 之前。
+  tag=$(git -c versionsort.suffix=-rc. ls-remote --refs --sort=-v:refname "$upstream" 'refs/tags/v[0-9]*' |
+    awk -F/ '!found && $3 ~ /^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$/ && NF==3 { print $3; found=1 }')
+fi
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] ||
+  { echo "未找到有效的正式版或 rc 标签" >&2; exit 1; }
+ref="refs/tags/$tag"
+git fetch --no-tags "$upstream" "$ref:$ref"
+commit=$(git rev-parse --verify "$ref^{commit}")
+mainline="refs/remotes/$origin/midcloud"
+git fetch --no-tags "$origin" "refs/heads/midcloud:$mainline"
+git merge --ff-only "$mainline"
+[[ $(git rev-parse HEAD) == "$(git rev-parse "$mainline")" ]] ||
+  { echo "midcloud 含未推送提交，请先核对" >&2; exit 1; }
+
+if git merge-base --is-ancestor "$commit" HEAD; then
+  echo "midcloud 已包含 $tag ($commit)，无需升级"
+  exit 0
+fi
+
+git switch -c "upgrade/$tag"
+if ! git merge --no-edit "$ref"; then
+  git diff --name-only --diff-filter=U >&2
+  echo "合并失败。检查 git status，逐项处理后再验证。未推送。" >&2
   exit 1
 fi
-
-git fetch "$UPSTREAM_REMOTE" --tags --prune
-
-if [ -z "$TAG" ]; then
-  TAG=$(git tag --list 'v*' --sort=-v:refname | head -n1)
-  [ -n "$TAG" ] || { echo "找不到任何 v* 版本 tag。" >&2; exit 1; }
-fi
-git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || { echo "tag $TAG 不存在。" >&2; exit 1; }
-
-git switch "$TARGET_BRANCH"
-
-if git merge-base --is-ancestor "$TAG" HEAD; then
-  echo "$TARGET_BRANCH 已包含 $TAG，无需合并。"
-else
-  # 能快进就快进，分支上有本地提交时退化为普通合并
-  git merge --no-edit "$TAG" || {
-    echo "" >&2
-    echo "合并有冲突。项目内通常只冲突 i18n 语言包，两边 key 取并集后执行：" >&2
-    echo "  cd web && bun run i18n:sync" >&2
-    exit 1
-  }
-fi
-
-if [ "$PUSH" = 1 ]; then
-  git push "$ORIGIN_REMOTE" "$TARGET_BRANCH"
-fi
-
-echo ""
-echo "完成: $TARGET_BRANCH -> $(git rev-parse --short HEAD) ($(git describe --tags --abbrev=0 2>/dev/null || echo '无 tag'))"
-echo "开发线升级请逐个分支执行（预期只冲突 web/src/i18n/locales/*.json）："
-echo "  git switch <feature-branch> && git merge $TAG && cd web && bun run i18n:sync && bun run build"
+echo "已在 upgrade/$tag 合并 $commit。请按 extend-maintenance.md 验证并合入 midcloud。未推送。"
