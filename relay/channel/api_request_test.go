@@ -2,15 +2,93 @@ package channel
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestDoRequestCapturesUpstreamRequestID(t *testing.T) {
+	service.InitHttpClient()
+	gin.SetMode(gin.TestMode)
+	tests := []struct {
+		name       string
+		configured string
+		standard   []string
+		fallback   []string
+		status     int
+		stream     bool
+		want       string
+	}{
+		{name: "standard takes precedence", configured: "X-Request-Id", standard: []string{" standard "}, fallback: []string{"fallback"}, want: "standard"},
+		{name: "blank standard uses fallback on stream failure", configured: "x-TrACe-id", standard: []string{" \t "}, fallback: []string{" trace-42 "}, status: http.StatusTooManyRequests, stream: true, want: "trace-42"},
+		{name: "vendor request ID is accepted", configured: "X-Example-RequestId", fallback: []string{strings.Repeat("测", 128)}, want: strings.Repeat("测", 128)},
+		{name: "cleared setting ignores fallback", fallback: []string{"fallback"}},
+		{name: "invalid stored name never selects response credentials", configured: "Authorization", fallback: []string{"sample-private"}},
+		{name: "multiple standard values suppress fallback", configured: "X-Request-Id", standard: []string{"one", "two"}, fallback: []string{"fallback"}},
+		{name: "joined standard values suppress fallback", configured: "X-Request-Id", standard: []string{"one, two"}, fallback: []string{"fallback"}},
+		{name: "control character suppresses fallback", configured: "X-Request-Id", standard: []string{"a\tb"}, fallback: []string{"fallback"}},
+		{name: "bidi marker is dropped", configured: "X-Request-Id", fallback: []string{"first\u202esecond"}},
+		{name: "oversized value is dropped", configured: "X-Request-Id", fallback: []string{strings.Repeat("x", 129)}},
+		{name: "no upstream ID"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			status := tt.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				for _, value := range tt.standard {
+					w.Header().Add(common.RequestIdKey, value)
+				}
+				name := tt.configured
+				if name == "" {
+					name = "X-Request-Id"
+				}
+				for _, value := range tt.fallback {
+					w.Header().Add(name, value)
+				}
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, "response")
+			}))
+			defer upstream.Close()
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/relay", nil)
+			ctx.Header(common.RequestIdKey, "platform-id")
+			info := &relaycommon.RelayInfo{
+				IsStream: tt.stream,
+				ChannelMeta: &relaycommon.ChannelMeta{
+					ChannelSetting: dto.ChannelSettings{UpstreamRequestIDHeader: tt.configured},
+				},
+			}
+			req, err := http.NewRequest(http.MethodPost, upstream.URL, nil)
+			require.NoError(t, err)
+			resp, err := doRequest(ctx, req, info)
+			require.NoError(t, err)
+			defer resp.Body.Close()
+			assert.Equal(t, status, resp.StatusCode)
+			assert.Equal(t, tt.want, ctx.GetString(common.UpstreamRequestIdKey))
+
+			// Existing copy paths still protect the platform ID and cannot re-read
+			// a blank or invalid standard header over the captured result.
+			assert.False(t, service.ShouldCopyUpstreamHeader(ctx, common.RequestIdKey, resp.Header.Values(common.RequestIdKey)))
+			assert.Equal(t, tt.want, ctx.GetString(common.UpstreamRequestIdKey))
+			assert.Equal(t, "platform-id", ctx.Writer.Header().Get(common.RequestIdKey))
+			assert.Empty(t, ctx.Writer.Header().Get(common.UpstreamRequestIdKey))
+		})
+	}
+}
 
 func TestNewTaskAPIRequestInheritsClientCancellation(t *testing.T) {
 	recorder := httptest.NewRecorder()

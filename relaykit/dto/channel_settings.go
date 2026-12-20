@@ -17,6 +17,7 @@ type ChannelSettings struct {
 	ForceFormat               bool   `json:"force_format,omitempty"`
 	ThinkingToContent         bool   `json:"thinking_to_content,omitempty"`
 	Proxy                     string `json:"proxy"`
+	UpstreamRequestIDHeader   string `json:"upstream_request_id_header,omitempty"`
 	PassThroughBodyEnabled    bool   `json:"pass_through_body_enabled,omitempty"`
 	ResponsesWebSocketEnabled bool   `json:"responses_websocket_enabled,omitempty"`
 	SystemPrompt              string `json:"system_prompt,omitempty"`

@@ -1179,6 +1179,9 @@ func (channel *Channel) ValidateSettings() error {
 	if err := channelParams.ValidateHTTPTransport(); err != nil {
 		return err
 	}
+	if name := channelParams.UpstreamRequestIDHeader; name != "" && !dto.IsUpstreamRequestIDHeader(name) {
+		return common.NewMessage("Enter one supported request ID header name")
+	}
 	channelOtherSettings := &dto.ChannelOtherSettings{}
 	if channel.OtherSettings != "" {
 		err := common.UnmarshalJsonStr(channel.OtherSettings, channelOtherSettings)
@@ -1215,6 +1218,11 @@ func (channel *Channel) GetSetting() dto.ChannelSettings {
 	if channel.Setting != nil && *channel.Setting != "" {
 		err := common.Unmarshal([]byte(*channel.Setting), &setting)
 		if err != nil {
+			// Older versions ignored this optional field even when its JSON type was wrong.
+			if typeErr, ok := errors.AsType[*json.UnmarshalTypeError](err); ok && typeErr.Field == "upstream_request_id_header" {
+				setting.UpstreamRequestIDHeader = ""
+				return setting
+			}
 			common.SysLog(common.LogText("failed to unmarshal setting: channel_id=%d, error=%v", channel.Id, err))
 			channel.Setting = nil // 清空设置以避免后续错误
 			// Only the cleared column is written: the rest of this copy, its key
