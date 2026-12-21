@@ -29,19 +29,27 @@ import {
 describe('local calendar ranges', () => {
   const now = new Date(2026, 11, 20, 15, 30)
   const ranges = [
-    ['today', new Date(2026, 11, 20), now],
+    ['today', new Date(2026, 11, 20), new Date(2026, 11, 20, 23, 59, 59, 999)],
     [
       'yesterday',
       new Date(2026, 11, 19),
       new Date(2026, 11, 19, 23, 59, 59, 999),
     ],
-    ['this-week', new Date(2026, 11, 14), now],
+    [
+      'this-week',
+      new Date(2026, 11, 14),
+      new Date(2026, 11, 20, 23, 59, 59, 999),
+    ],
     [
       'last-week',
       new Date(2026, 11, 7),
       new Date(2026, 11, 13, 23, 59, 59, 999),
     ],
-    ['this-month', new Date(2026, 11, 1), now],
+    [
+      'this-month',
+      new Date(2026, 11, 1),
+      new Date(2026, 11, 31, 23, 59, 59, 999),
+    ],
     [
       'last-month',
       new Date(2026, 10, 1),
@@ -60,7 +68,7 @@ describe('local calendar ranges', () => {
     const monday = new Date(2026, 11, 21)
     expect(resolveTimeRangePreset('this-week', monday)).toEqual({
       start: monday,
-      end: monday,
+      end: new Date(2026, 11, 27, 23, 59, 59, 999),
     })
     expect(resolveTimeRangePreset('last-week', monday).end.getTime()).toBe(
       monday.getTime() - 1
@@ -90,6 +98,10 @@ describe('local calendar ranges', () => {
         start,
         end,
       })
+      expect(resolveTimeRangePreset('this-month', start)).toEqual({
+        start,
+        end,
+      })
     }
   )
 
@@ -99,10 +111,14 @@ describe('local calendar ranges', () => {
   ])(
     'uses local calendar midnights surrounding the DST transition before %s',
     (nextMidnight, start) => {
-      expect(resolveTimeRangePreset('yesterday', nextMidnight)).toEqual({
+      const expected = {
         start,
         end: new Date(nextMidnight.getTime() - 1),
-      })
+      }
+      expect(resolveTimeRangePreset('yesterday', nextMidnight)).toEqual(
+        expected
+      )
+      expect(resolveTimeRangePreset('today', start)).toEqual(expected)
     }
   )
 

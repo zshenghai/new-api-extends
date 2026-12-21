@@ -180,7 +180,7 @@ it('keeps list, stats and export on the applied default through midnight and ref
   }
   const originalRange = {
     start_timestamp: String(new Date(2026, 11, 20).getTime() / 1000),
-    end_timestamp: String(new Date(2026, 11, 20, 23, 45).getTime() / 1000),
+    end_timestamp: String(new Date(2026, 11, 20, 23, 59, 59).getTime() / 1000),
   }
   await waitFor(() => {
     expectRequest('/api/log/self', {
@@ -202,7 +202,7 @@ it('keeps list, stats and export on the applied default through midnight and ref
   })
   expect(
     within(exportDialog).getByRole('button', {
-      name: '2026-12-20 00:00:00 ~ 2026-12-20 23:45:00',
+      name: '2026-12-20 00:00:00 ~ 2026-12-20 23:59:59',
     })
   ).toBeVisible()
   await user.click(within(exportDialog).getByRole('button', { name: 'Cancel' }))
@@ -210,7 +210,7 @@ it('keeps list, stats and export on the applied default through midnight and ref
 
   const refreshed = {
     startTime: new Date(2026, 11, 21).getTime(),
-    endTime: new Date(2026, 11, 21, 0, 15).getTime(),
+    endTime: new Date(2026, 11, 21, 23, 59, 59, 999).getTime(),
   }
   await waitFor(() => {
     expect(router.state.location.search).toMatchObject({
@@ -221,7 +221,7 @@ it('keeps list, stats and export on the applied default through midnight and ref
     expectRequest('/api/log/self', {
       p: '1',
       start_timestamp: String(refreshed.startTime / 1000),
-      end_timestamp: String(refreshed.endTime / 1000),
+      end_timestamp: String(Math.floor(refreshed.endTime / 1000)),
     })
   })
 })
@@ -388,7 +388,7 @@ it.each([
     await user.click(preset)
     expect(onChange).toHaveBeenCalledWith({
       start: new Date(2026, 8, 1),
-      end: new Date(2026, 8, 8, 12),
+      end: new Date(2026, 8, 30, 23, 59, 59, 999),
       preset: 'this-month',
     })
   }

@@ -63,15 +63,15 @@ export function resolveTimeRangePreset(
 
   switch (preset) {
     case 'today':
-      return { start: midnight(date), end: now }
+      return { start: midnight(date), end: before(midnight(date + 1)) }
     case 'yesterday':
       return { start: midnight(date - 1), end: before(midnight(date)) }
     case 'this-week':
-      return { start: midnight(monday), end: now }
+      return { start: midnight(monday), end: before(midnight(monday + 7)) }
     case 'last-week':
       return { start: midnight(monday - 7), end: before(midnight(monday)) }
     case 'this-month':
-      return { start: midnight(1), end: now }
+      return { start: midnight(1), end: before(new Date(year, month + 1, 1)) }
     case 'last-month':
       return { start: new Date(year, month - 1, 1), end: before(midnight(1)) }
     // Preserve the log picker's existing day-aligned rolling ranges.

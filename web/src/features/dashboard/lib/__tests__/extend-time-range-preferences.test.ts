@@ -50,14 +50,14 @@ it.each([
   })
 })
 
-it('defaults to today up to the query time when no range preference exists', () => {
+it('defaults to the entire local day when no range preference exists', () => {
   const now = new Date(2026, 11, 20, 15, 30)
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(now)
   expect(buildDefaultDashboardFilters()).toMatchObject({
     timePreset: 'today',
     start_timestamp: new Date(2026, 11, 20),
-    end_timestamp: now,
+    end_timestamp: new Date(2026, 11, 20, 23, 59, 59, 999),
   })
 })
 

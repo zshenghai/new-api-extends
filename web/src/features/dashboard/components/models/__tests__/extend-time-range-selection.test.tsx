@@ -85,7 +85,7 @@ it('highlights a named preset and re-resolves it at apply time across midnight',
   expect(onFilterChange).toHaveBeenCalledWith({
     timePreset: 'today',
     start_timestamp: new Date(2026, 11, 21),
-    end_timestamp: new Date(2026, 11, 21, 0, 15),
+    end_timestamp: new Date(2026, 11, 21, 23, 59, 59, 999),
     time_granularity: 'hour',
   })
 })
