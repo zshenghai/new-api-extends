@@ -10,3 +10,7 @@ docs
 /web/node_modules
 /web/dist
 !THIRD-PARTY-LICENSES.md
+.private-planning
+extend-plugin
+.local-tests
+extend-tools

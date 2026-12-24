@@ -1,0 +1,132 @@
+# New API 扩展维护与验收
+
+## 扩展目录与交付规则
+
+以本仓为长期入口。共同记忆只放稳定约束和索引。遵守适用的 `AGENTS.md` 和强制阅读要求。专题文档统一放在 `extend-docs/`，按任务读相关章节和目录说明。文中未特别标明的文件路径均相对仓库根目录。
+
+| 任务 | 文件落点与按需阅读入口 |
+|---|---|
+| 需求、使用、交接 | 待办和状态写[路线图](extend-roadmap.md)，已交付功能写[使用手册](extend-guide.md)，开发环境与验收看[本地基线](#本地基线)。同一事实只维护一处，其他位置用链接。 |
+| 宿主、管理台、脚本 | 按现有层次放置，如 `model/extend-sale-price.go`、`web/src/features/extend-sale-discounts/`、`bin/extend-build.sh`。按需看[代码约定](#fork-代码约定)、[前端规则](../web/AGENTS.md)、[构建与升级](../bin/README.md)。 |
+| 任务插件 | 内置件在 `plugins/tasks/`。自定义件在 `extend-plugin/<key>/`，先看 `extend-plugin/README.md`，再看目标插件说明。实现、修改或评审前读[插件契约](../pluginkit/v1.md)。 |
+| 定价、对账、报表 | 触及计费先完整读[计费规则](../.agents/rules/billing.md)。按需看[销售定价](extend-roadmap.md#销售定价与待验事项)或[日报设计](extend-reports.md)。本地导出先读 `extend-tools/cost/README.md`。 |
+| 查单、运维、部署 | 先定对象、时段与证据来源。涉及节点或发布时看[部署检查单](extend-deployment.md)。用当次只读证据确认生效状态。 |
+| Orca 助手 | [选角色和派活](extend-orca.md)、[GPT 审批](extend-orca.md#gpt-审批)、[额度不足](extend-orca.md#额度不足或调用失败)。 |
+
+**命名与边界**
+
+新增独立扩展用 `extend-<主题>`，主题用小写英文和短横线。测试跟随所属功能，保留 `_test.go`、`.test.tsx` 等约定。插件子目录沿用注册 key 和固定入口 `plugin.js`。优先配置和已有扩展点。既有源码、接口和路径不因整理改名。独立服务与素材工具留在各自项目。
+
+**交付与权限**
+
+规划或复核只交付所求结果，不顺带改源码、改名或迁移。开发前核对分支和未提交工作，按范围本地实现、测试或导出。提交、合并、推送分别依用户授权。生产只读，变更与实单由用户执行。收尾分清已验证、待验和回退条件。
+
+**文件与临时输出**
+
+- 新增专题沿用 `extend-docs/extend-<主题>.md`。独立工具用 `extend-tools/<用途>/`，使用说明放所在目录的 `README.md`。插件规范见 `extend-plugin/README.md`。
+- 临时产物默认写到项目根目录的 `.local-tests/<用途>/`，按任务分子目录，避免覆盖原件。客户账单默认在 `.local-tests/cost/customer-bills/`。不要将临时文件散放在桌面、仓库根目录或源码旁。清理前确认需要保留的账单已有受控副本。
+- `.private-planning/` 仅供私有资料使用。它与 `.local-tests/` 均由 Git 和 Docker 忽略。审核期的 `extend-plugin/` 和 `extend-tools/` 也保持隔离。凭据、真实账本、客户明细、生产配置和代号对照表不入库，不写入 Bot 记忆。候选源码和合成示例脱敏、复测并经审核后再按授权纳入 Git。
+
+## 分支与版本
+
+本 Fork 只长期保留 `midcloud`，它也是 GitHub 默认分支。功能、修复和版本升级都从 `origin/midcloud` 开始，完成后合回这里。官方基线用 `upstream` 的发行标签标识。无需维护第二条镜像分支。保留完整提交历史，方便核对上游版本、回退和安全删除临时分支。
+
+以当前 `origin/midcloud` 和已合入的官方标签为准。历史合并与已删除的临时分支可从 Git 提交记录追溯。
+
+| 场景 | 分支 | 结束条件 |
+|---|---|---|
+| 日常开发 | `feat/<功能>`、`fix/<问题>`、`chore/<维护项>` | 变更验证通过，远端主线已包含全部提交 |
+| 上游升级 | `upgrade/<官方标签>` | 保留标签祖先关系，冲突解决、升级验证通过，远端主线已包含该版本 |
+| 未完成或验证失败 | 保留原临时分支 | 记录阻塞原因，修复后复测。不要清理未合入的工作 |
+
+### 识别线上版本
+
+生产候选版按 [MidCloud 构建说明](../bin/README.md#构建-midcloud-版本)生成。管理员点开站点版本即可核对本站批次、官方基线、Git 提交和完整版本号。运行版本取自当前响应节点的 `/api/status`，滚动升级时逐节点核对。
+
+沿用官方浏览器端更新检查，管理员页面在线且可见时约每小时检查一次，也可手动刷新。发现更高版本时，可查看[官方发布记录](https://github.com/QuantumNous/new-api/releases)和两个官方标签之间的差异。差异不包含本站定制。提醒只反映当前运行版本和官方发布的差距，不能据此判断 `midcloud` 是否已合并或是否还有本站版本待部署。确认后手动发起升级，合并、发布、部署各自独立。
+
+### 开始开发
+
+开始前检查本地改动，再逐条执行。以下为 Git Bash 示例，命令失败就停下排查。确认当前分支没有待处理的合并、变基或用户改动。默认只在本地建临时分支，需要协作时再推同名分支。
+
+```bash
+git status -sb
+git fetch --no-tags --prune origin
+git switch midcloud
+git merge --ff-only origin/midcloud
+git rev-list --left-right --count midcloud...origin/midcloud
+git switch -c feat/daily-reports
+```
+
+计数必须为 `0 0` 才能建分支。若有未推送提交，先确认归属，禁止强制覆盖。开发期间上游有更新时，先独立完成主线升级，再将最新 `origin/midcloud` 合入仍在开发的分支，重新验证。
+
+### 手动发起上游升级
+
+给 Codex 的指令示例为「升级到官方最新 rc 或正式版，解决冲突，验证后合入并推送 midcloud，清理临时分支」。指定版本时带完整标签。按[脚本说明](../bin/README.md)准备升级。普通 `git fetch` 只更新引用。仓库没有定时合并任务。
+
+1. 核对上次已合入的官方标签、目标标签、发行说明和两侧改动。用 `git diff --name-status <旧标签> origin/midcloud` 盘点 Fork，另查两标签间变动。已包含目标时停止，避免重复合并。
+2. 脚本自动合并无冲突部分。冲突时由 Codex 对照共同祖先、当前扩展和上游逐块处理。用 `git diff --name-only --diff-filter=U` 查未解决文件。保留上游安全修复、业务校验和 Fork 接入点，不整文件选一侧。遇到无法从代码判定的业务取舍先问用户。
+3. 逐个暂存已解决文件，检查 `git diff --cached --check`，有合并现场时用 `git merge --continue`。放弃未完成的合并可用 `git merge --abort`。语言资源按键核对并执行前端同步。自动合并的计费和路由也需要复验。
+4. 确认 `git merge-base --is-ancestor <目标标签> HEAD` 成功，核对 `git diff --name-status <目标标签> HEAD` 与原接入清单。更新受影响的维护记录，然后按下节收尾。
+
+### 验证、合并和清理
+
+用户授权完成并推送时，Codex 负责执行到远端核验和清理。只要求分析、预演或本地修改时按指定范围停止。合入代码不包含打标签、发布镜像、部署或启用功能。
+
+1. 在临时分支提交本次改动。执行 `git fetch --no-tags origin`。若 `git merge-base --is-ancestor origin/midcloud HEAD` 失败，先在临时分支合入最新主线，解决冲突后重新验证。记录验证过的提交号。
+2. 按改动范围执行 [AGENTS.md](../AGENTS.md) 和[本地基线](#本地基线)中的测试。升级至少验证前后端构建、相关回归及受影响的独立模块。涉及数据库或计费时执行对应矩阵，记录版本、命令、结果和缺口。仅改文档和脚本时检查链接、脚本语法和隔离演练。推送主线前检查适用的 CI 触发条件，不能将 PR 专用检查视为已执行。
+3. 核对未提交改动。下例在已验证的临时分支上执行。核对分支名和提交号，确保本地主线没有额外提交。主线只快进到已测提交，远端并发更新导致推送被拒时保留分支，重新同步、合并和验证，禁止强推主线。
+
+```bash
+topic=$(git branch --show-current) &&
+[[ "$topic" =~ ^(feat|fix|chore|upgrade)/ ]] &&
+tested=$(git rev-parse HEAD) &&
+git switch midcloud &&
+git merge --ff-only "$tested" &&
+test "$(git rev-parse HEAD)" = "$tested" &&
+git push --no-follow-tags origin refs/heads/midcloud:refs/heads/midcloud &&
+git fetch --no-tags origin &&
+git merge-base --is-ancestor "$tested" origin/midcloud
+```
+
+4. 上面全部成功后，核对 `git worktree list`、开放 PR、`git branch -vv` 和 `git ls-remote --heads origin "refs/heads/$topic"`。只清理本次任务的临时分支。若远端临时分支存在，核对其提交已包含在 `origin/midcloud` 中且无人继续使用。仅在此前提下执行以下带旧值保护的删除，远端已变化时停止。仅本地分支跳过此命令。
+
+```bash
+[[ "$topic" =~ ^(feat|fix|chore|upgrade)/ ]] &&
+remote_tip=$(git rev-parse "refs/remotes/origin/$topic") &&
+git merge-base --is-ancestor "$remote_tip" origin/midcloud &&
+git push --no-follow-tags --force-with-lease="refs/heads/$topic:$remote_tip" origin ":refs/heads/$topic"
+```
+
+5. 确认远端删除成功或原本不存在，再执行 `git branch -d "$topic"`。若 Git 拒绝，先查原因。最后用 `git status -sb`、`git branch -vv`、`git ls-remote --symref origin HEAD 'refs/heads/*'` 核对。不要用批量删除、`-D`、`push --mirror` 或 `push --tags` 清场。
+
+## Fork 代码约定
+
+- 开始前识别已合入的上游版本、Fork 起点和本地改动。
+- 优先复用已有扩展点。能独立实现的内容放到新增的 `extend-` 文件，保留工具要求的文件后缀。已有侵入式修改先逐块对照，优先还原上游文件，再将功能接回并修复。保护其他本地改动及现有客户数据。
+- 必须修改原文件时，只保留清晰的接入点、必要声明、资源和事务边界。在修复记录中说明文件、原因、保留行为及验证。单行为宜的接入无需绕道隐式注册或引入额外框架。
+- 不复制整份上游文件，不通过构建替换源码，不为改名迁移持久化数据，不以减少文件数为由损失安全校验、兼容性或测试覆盖。新增测试优先独立，避免复制上游夹具。
+- 合并前后用 `git diff --name-status <上游标签> HEAD` 核对原文件差异，检查新增文件、必要接点和关闭扩展后的原行为。回归升级前数据及在途请求。更新修复记录，区分实测结果与待验项。
+- 本地快速验证用 SQLite。数据库改动按 AGENTS.md 在隔离的 SQLite、MySQL 和 PostgreSQL 上实测，不能连接生产库。新增或变更表必须记录字段、类型、约束、索引和迁移。
+
+销售定价的接入清单、表结构和升级验证见[销售定价与待验事项](extend-roadmap.md#销售定价与待验事项)。
+
+## 本地基线
+
+在仓库根目录运行 `git status -sb` 和 `git log -1 --oneline`。确认 `origin` 指向本 Fork，`upstream` 指向官方仓库。用 `git merge-base --is-ancestor <官方标签> HEAD` 核对目标版本是否已经合入。退出码为 0 代表该提交已包含在本地历史中。历史验收结果只适用于当时的代码和环境。
+
+此前验证使用 Go 1.26.12、Bun 1.4.4。升级后以 [go.mod](../go.mod) 和 [web/package.json](../web/package.json) 为准。先构建前端，根程序需要嵌入 `web/dist`。在无生产连接配置的独立终端中逐条执行，任一步失败先排查。
+
+```powershell
+Set-Location web
+bun install --frozen-lockfile
+bun run typecheck
+bun run build
+Set-Location ..
+go build .
+go test ./model ./router ./controller ./relay ./service -run 'Sale|ClickHouse|RegistrationEmail|SubscriptionSettle|SubscriptionDelta|WaiveEmptyStream|RefundTaskQuota|RecalculateTaskQuota' -count=1 -timeout 180s
+```
+
+用 [SQLite 启动脚本](../bin/extend-test-sqlite-run.ps1) 在本机检查界面。脚本复用临时目录中的数据库和已有前端产物。修改界面后先重新构建。销售测试的 `TEST_SALES_MODEL_DISPOSABLE_DSN` 和 `TEST_SALES_DISPOSABLE_DSN` 只能指向各自全新的可丢弃测试库，默认留空使用 SQLite。真实数据库验证要求见 [AGENTS.md](../AGENTS.md)。
+
+自定义插件按本地 `extend-plugin/README.md` 核对文件校验和及离线回归。报表脚本按 `extend-tools/cost/README.md` 使用合成数据核对。以上为本地审核材料，不随常规 Git 推送。缺少原始样本时将历史复验标为待验。生产部署前另按[升级检查单](extend-deployment.md)逐项核实。

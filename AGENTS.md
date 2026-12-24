@@ -2,9 +2,7 @@
 
 Keep replies to what the task needs; leave out unrequested asides and suggestions.
 
-**Fork maintenance (all future features):** Follow [extend-maintenance.md](extend-maintenance.md). Minimize upstream merge conflicts. Prefer new `extend-` files and existing extension points. Keep only necessary integration in upstream files and record why.
-
-Start with the [handover](extend-handover.md) for branch, setup and verification status. Consult the [roadmap](extend-roadmap.md), [sales implementation](extend-sales.md), [daily reporting design](extend-reports.md) and [deployment checklist](extend-deployment.md) as relevant. Planning documents do not authorize production changes.
+Follow the [Fork rules](extend-docs/extend-maintenance.md#扩展目录与交付规则) for every project task. Keep shared instructions short. Read only the relevant guides and directory rules, plus all mandatory references below. Production access is read-only. The owner performs production changes and live model calls.
 
 ## Overview
 
@@ -26,7 +24,7 @@ This is an AI API gateway/proxy built with Go. It aggregates 40+ upstream AI pro
 - `relaykit/` is an independent Go module for protocol DTOs and conversions; transport, authentication, database access, and billing stay in the host.
 - `tokenkit/` is an independent Go module for text and image token counting and estimation; request parsing, file loading, and billing stay in the host.
 - `pluginkit/` is an independent Go module for the plugin API v1 contract, its documents, the plugin utilities and the moejs execution layer; `pkg/jsplugin/` keeps the registry, routing and CLI and re-exports pluginkit's names.
-- JavaScript task plugins live in `plugins/tasks/`, run through `pluginkit/` and `pkg/jsplugin/`, and integrate with host task polling and settlement.
+- Built-in JavaScript task plugins live in `plugins/tasks/`. Local custom packages live in `extend-plugin/<key>/` and require separate installation. Plugins run through `pluginkit/` and `pkg/jsplugin/` and integrate with host task polling and settlement.
 - `web/` is the React frontend (see `web/AGENTS.md`); `electron/` is the desktop wrapper.
 
 ## Internationalization (i18n)

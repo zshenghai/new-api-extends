@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 仅准备升级。由 Codex 解决冲突、验证并按 extend-maintenance.md 收尾。
+# 仅准备升级。由 Codex 解决冲突、验证并按 extend-docs/extend-maintenance.md 收尾。
 set -euo pipefail
 
 upstream=${UPSTREAM_REMOTE:-upstream}
@@ -48,4 +48,4 @@ if ! git merge --no-edit "$ref"; then
   echo "合并失败。检查 git status，逐项处理后再验证。未推送。" >&2
   exit 1
 fi
-echo "已在 upgrade/$tag 合并 $commit。请按 extend-maintenance.md 验证并合入 midcloud。未推送。"
+echo "已在 upgrade/$tag 合并 $commit。请按 extend-docs/extend-maintenance.md 验证并合入 midcloud。未推送。"
