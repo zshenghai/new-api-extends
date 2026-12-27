@@ -23,6 +23,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -48,6 +49,7 @@ func ClientRequestHeaders(header http.Header) map[string]string {
 const maxTaskPluginPersistedJSONBytes = 1 << 20
 
 type TaskAdaptor struct {
+	arkReverse     map[string]string
 	plugin         *pluginruntime.LoadedPlugin
 	info           *relaycommon.RelayInfo
 	submit         *requestDescriptor
@@ -163,6 +165,9 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 		}
 	}
 	if _, err := a.buildSubmit(c, info); err != nil {
+		if failure, ok := err.(*ArkAssetError); ok {
+			return &dto.TaskError{Error: failure, Message: i18n.T(c, failure.messageKey), Code: failure.Error(), StatusCode: failure.status, LocalError: true, NoRetry: true}
+		}
 		// utils.fetch failures in the build hook name the host fetched: the
 		// channel base URL or one of the plugin's allowed hosts, which an
 		// installed plugin may point at private hosts.
@@ -1453,7 +1458,13 @@ func (a *TaskAdaptor) buildSubmit(c *gin.Context, info *relaycommon.RelayInfo) (
 	if info.HasChannelMeta() {
 		fetchContext = pluginruntime.WithFetcher(fetchContext, a.hookFetcher(info.ChannelBaseUrl, info.ChannelSetting.Proxy))
 	}
-	descriptor, err := a.plugin.CallRequestDescriptor(fetchContext, "buildSubmitRequest", a.submitContext(c, info))
+	driver := a.submitContext(c, info)
+	if pluginruntime.IsArkVideoCreate(c) {
+		if err := a.resolveArkAssets(c, info, driver); err != nil {
+			return nil, err
+		}
+	}
+	descriptor, err := a.plugin.CallRequestDescriptor(fetchContext, "buildSubmitRequest", driver)
 	if err != nil {
 		reason := "hook_failed"
 		var invalid *pluginruntime.ResultError

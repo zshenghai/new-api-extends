@@ -1492,3 +1492,24 @@ export const native = {
 		})
 	}
 }
+
+func TestArkVideoPreflight(t *testing.T) {
+	engine := gin.New()
+	engine.Use(middleware.CORS())
+	for _, path := range []string{"/api/v3/contents/generations/tasks", "/doubao/api/v3/contents/generations/tasks", "/v1/chat/completions"} {
+		req := httptest.NewRequest(http.MethodOptions, path, nil)
+		req.Header.Set("Origin", "https://example.invalid")
+		req.Header.Set("Access-Control-Request-Method", "POST")
+		req.Header.Set("Access-Control-Request-Headers", "authorization,content-type")
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		require.Equal(t, http.StatusNoContent, rec.Code)
+		headers := rec.Header().Get("Access-Control-Allow-Headers")
+		if path == "/v1/chat/completions" {
+			assert.Equal(t, "*", headers)
+		} else {
+			assert.Contains(t, headers, "Authorization")
+		}
+		assert.Empty(t, rec.Header().Get(jsplugin.ArkTaskHeader))
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -22,11 +24,14 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -962,4 +967,274 @@ func TestExecuteTaskSubmissionRefundsWhenFinalReserveFails(t *testing.T) {
 	assert.Equal(t, []string{"reserve", "refund"}, events)
 	assert.Equal(t, 1, billing.refunds)
 	assert.False(t, c.Writer.Written())
+}
+
+func TestArkVideoAttempts(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	db := setupTaskBillingDatabase(t)
+	service.InitHttpClient()
+	const name = "doubao-seedance-1-0-pro-250528"
+	const path = "/api/v3/contents/generations/tasks"
+	const id = "cgt-20261226000000-abc19"
+	const fake = "cgt-20261226000000-fake1"
+	const media = `[{"type":"image_url","image_url":{"url":"asset://asset-x","extra":42}},{"type":"image_url","image_url":{"url":"asset://asset-x"}},{"type":"audio_url","audio_url":{"url":"asset://asset-a"}},{"type":"video_url","video_url":{"url":"asset://asset-v"}},{"type":"text","text":"asset://asset-x"}]`
+	previous := system_setting.ArkVideoSnapshot()
+	oldRetries := common.RetryTimes
+	common.RetryTimes = 2
+	t.Cleanup(func() {
+		common.RetryTimes = oldRetries
+		values, err := config.ConfigToMap(&previous)
+		require.NoError(t, err)
+		require.NoError(t, config.UpdateConfigFromMap(config.GlobalConfig.Get("ark_video"), values))
+	})
+	withTieredBillingConfig(t, map[string]string{name: "tiered_expr"}, map[string]string{name: `tier("base",0.01)`})
+	gen := pluginruntime.DefaultRegistry.Generation()
+	binding, ok := gen.LookupDeclaredRoute("POST", path)
+	require.True(t, ok)
+	for i, tc := range []struct {
+		scenario                string
+		status, resolves, sends int
+	}{
+		{"success", 200, 2, 2},
+		{"not ready", 503, 2, 1},
+
+		{"disabled", 503, 0, 0},
+		{"invalid", 400, 0, 0},
+		{"upstream error", 400, 2, 2},
+		{"plain", 200, 0, 1},
+		{"invalid header", 200, 1, 1},
+		{"header off", 200, 1, 1},
+		{"duplicate", 503, 1, 0},
+		{"ambiguous", 503, 1, 0},
+		{"timeout", 503, 1, 0},
+		{"project", 422, 1, 0},
+		{"type", 400, 1, 0},
+		{"auth", 503, 1, 0},
+		{"invalid response", 503, 1, 0},
+		{"redirect", 503, 1, 0},
+		{"foreign token", 404, 1, 0},
+	} {
+		t.Run(tc.scenario, func(t *testing.T) {
+			initial := int(20 * common.QuotaPerUnit)
+			user := model.User{Username: fmt.Sprintf("ark%d", i), AffCode: fmt.Sprintf("ark%d", i), Quota: initial}
+			require.NoError(t, db.Create(&user).Error)
+			token := model.Token{UserId: user.Id, Key: fmt.Sprintf("ark-test-%d", i), RemainQuota: initial}
+			require.NoError(t, db.Create(&token).Error)
+			var resolves, sends atomic.Int32
+			channels := make([]model.Channel, 2)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, _ := io.ReadAll(r.Body)
+				doc := gjson.ParseBytes(raw)
+				w.Header().Set("Content-Type", "application/json")
+				assert.Empty(t, r.Header.Values(pluginruntime.ArkTaskHeader))
+				if r.URL.Path == "/internal/assets/resolve" {
+					n := resolves.Add(1)
+					assert.Equal(t, "POST", r.Method)
+					assert.Equal(t, "Bearer synthetic", r.Header.Get("Authorization"))
+					assert.Equal(t, int64(token.Id), doc.Get("token_id").Int())
+					assert.JSONEq(t, `[{"id":"asset-x","type":"Image"},{"id":"asset-a","type":"Audio"},{"id":"asset-v","type":"Video"}]`, doc.Get("assets").Raw)
+					if n > 2 {
+						t.Error("unexpected retry")
+						w.WriteHeader(500)
+						return
+					}
+					assert.Equal(t, int64(channels[n-1].Id), doc.Get("channel_id").Int())
+					switch tc.scenario {
+					case "foreign token":
+						if doc.Get("token_id").Int() != int64(token.Id)+1 {
+							w.WriteHeader(404)
+							io.WriteString(w, `{"error":{"code":"asset_not_found"}}`)
+							return
+						}
+					case "invalid response":
+						io.WriteString(w, "{")
+						return
+					case "redirect":
+						http.Redirect(w, r, "/unexpected", http.StatusTemporaryRedirect)
+						return
+					case "auth":
+						w.WriteHeader(401)
+						return
+					case "project":
+						w.WriteHeader(422)
+						io.WriteString(w, `{"error":{"code":"asset_project_not_supported"}}`)
+						return
+					case "type":
+						w.WriteHeader(400)
+						io.WriteString(w, `{"error":{"code":"asset_type_mismatch"}}`)
+						return
+					case "timeout":
+						<-r.Context().Done()
+						return
+					case "duplicate":
+						io.WriteString(w, `{"mappings":{"asset-x":"a","asset-x":"b","asset-v":"v","asset-a":"c"}}`)
+						return
+					case "ambiguous":
+						io.WriteString(w, `{"mappings":{"asset-x":"a","asset-v":"a","asset-a":"c"}}`)
+						return
+					}
+
+					if tc.scenario == "not ready" && n == 2 {
+						io.WriteString(w, `{"mappings":{"asset-x":"partial"}}`)
+						return
+					}
+					fmt.Fprintf(w, `{"mappings":{"asset-x":"up-%d","asset-a":"audio","asset-v":"video"}}`, n)
+					return
+				}
+				n := sends.Add(1)
+				assert.Equal(t, path, r.URL.Path)
+				assert.Equal(t, "asset://asset-x", doc.Get("extra").Str)
+				if tc.scenario != "plain" {
+					assert.Equal(t, fmt.Sprintf("asset://up-%d", n), doc.Get("content.0.image_url.url").Str)
+					assert.Equal(t, doc.Get("content.0.image_url.url").Str, doc.Get("content.1.image_url.url").Str)
+					assert.Equal(t, "asset://audio", doc.Get("content.2.audio_url.url").Str)
+					assert.Equal(t, "asset://video", doc.Get("content.3.video_url.url").Str)
+					assert.Equal(t, "asset://asset-x", doc.Get("content.4.text").Str)
+					assert.Equal(t, int64(42), doc.Get("content.0.image_url.extra").Int())
+				}
+				w.Header().Set(pluginruntime.ArkTaskHeader, fake)
+				if n == 1 && tc.resolves == 2 {
+					w.WriteHeader(503)
+					return
+				}
+				if tc.scenario == "upstream error" {
+					w.WriteHeader(400)
+					io.WriteString(w, `{"error":{"code":"up-2","message":"up-1 asset://up-2 up-2 up-20 up-2x"}}`)
+					return
+				}
+				if tc.scenario == "invalid header" {
+					io.WriteString(w, `{"id":"cgt-20261226000000-ABCDE"}`)
+					return
+				}
+				fmt.Fprintf(w, `{"id":"%s"}`, id)
+			}))
+			defer srv.Close()
+			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+				"ark_video.url":         srv.URL + "/internal/assets/resolve",
+				"ark_video.secret":      "synthetic",
+				"ark_video.resolve":     fmt.Sprint(tc.scenario != "disabled"),
+				"ark_video.task_header": fmt.Sprint(tc.scenario != "header off"),
+			}))
+			for j := range channels {
+				channels[j] = model.Channel{Name: "local", Type: constant.ChannelTypeDoubaoVideo, Key: "vendor", BaseURL: &srv.URL, Status: common.ChannelStatusEnabled, Models: name, Group: "default"}
+				require.NoError(t, db.Create(&channels[j]).Error)
+			}
+			content := media
+			if tc.scenario == "invalid" {
+				content = strings.Replace(media, "asset-x", "..", 1)
+			}
+			if tc.scenario == "plain" {
+				content = `[{"type":"text","text":"asset://asset-x"},{"type":"image_url","image_url":{"url":"https://example.invalid/asset://asset-x"}}]`
+			}
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			route := path
+			if i%2 == 0 {
+				route = "/doubao" + path
+			}
+			c.Request = httptest.NewRequest("POST", route, strings.NewReader(`{"model":"`+name+`","extra":"asset://asset-x","content":`+content+`}`))
+			c.Request.Header.Set("Content-Type", "application/json")
+			c.Request.Header.Set(pluginruntime.ArkTaskHeader, fake)
+			c.Writer.Header().Set("Access-Control-Expose-Headers", "X-Request-ID, x-ark-upstream-task-id")
+			c.Set("group", "default")
+			c.Set("username", user.Username)
+			c.Set("id", user.Id)
+			c.Set(pluginruntime.ContextKeyPinnedRoute, pluginruntime.PinnedRoute{Generation: gen, Plugin: binding.Plugin, Route: binding.Route})
+			middleware.PrepareTaskPluginRoute()(c)
+			require.False(t, c.IsAborted(), rec.Body.String())
+			require.Nil(t, middleware.SetupContextForSelectedChannel(c, &channels[0], name))
+			info := taskSubmissionRelayInfo(nil)
+			info.RequestId = fmt.Sprintf("ark-req-%d", i)
+			info.UserId, info.TokenId, info.TokenKey = user.Id, token.Id, token.Key
+			info.UserGroup, info.OriginModelName = "default", name
+			info.UserSetting.BillingPreference = "wallet_only"
+			info.PublicTaskID, info.LockedChannel = model.GenerateTaskID(), &channels[0]
+			outcome, failure := executeTaskSubmissionWith(c, info, func(ctx *gin.Context, ri *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+				result, err := relay.RelayTaskSubmit(ctx, ri)
+				ri.LockedChannel = &channels[1]
+				return result, err
+			})
+			require.False(t, c.Writer.Written())
+			if failure != nil {
+				respondTaskSubmissionError(c, failure)
+			} else {
+				presentTaskSubmission(c, outcome)
+			}
+			require.Equal(t, tc.status, rec.Code, rec.Body.String())
+			assert.Equal(t, tc.resolves, int(resolves.Load()))
+			assert.Equal(t, tc.sends, int(sends.Load()))
+			if tc.scenario == "foreign token" {
+				assert.Equal(t, "asset_not_found", gjson.Get(rec.Body.String(), "error.code").Str)
+			}
+			if tc.scenario == "upstream error" {
+				assert.JSONEq(t, `{"error":{"code":"up-2","message":"up-1 asset://asset-x asset-x up-20 up-2x"}}`, gjson.Get(rec.Body.String(), "error.message").Str)
+			}
+			if tc.scenario == "success" || tc.scenario == "plain" {
+				assert.Equal(t, []string{id}, rec.Header().Values(pluginruntime.ArkTaskHeader))
+				assert.Equal(t, "X-Request-ID, "+pluginruntime.ArkTaskHeader, rec.Header().Get("Access-Control-Expose-Headers"))
+				assert.Equal(t, info.PublicTaskID, gjson.Get(rec.Body.String(), "id").Str)
+				var task model.Task
+				require.NoError(t, db.Where("task_id = ?", info.PublicTaskID).First(&task).Error)
+				assert.Equal(t, id, task.PrivateData.UpstreamTaskID)
+				assert.Equal(t, channels[tc.sends-1].Id, task.ChannelId)
+			} else {
+				assert.Empty(t, rec.Header().Values(pluginruntime.ArkTaskHeader))
+			}
+			if tc.status != 200 {
+				require.NotNil(t, failure)
+				if tc.scenario != "upstream error" {
+					assert.True(t, failure.LocalError && failure.NoRetry)
+					for _, event := range service.RequestPolicy(c).Events() {
+						if event.ChannelID == channels[tc.sends].Id {
+							assert.NotEqual(t, "failure", event.Decision.Action)
+							assert.NotContains(t, event.Health, "disable")
+						}
+					}
+				}
+				var count int64
+				require.NoError(t, db.Model(&model.Task{}).Where("user_id = ?", user.Id).Count(&count).Error)
+				assert.Zero(t, count)
+				require.NoError(t, db.Model(&model.Log{}).Where("user_id = ? AND type = ?", user.Id, model.LogTypeConsume).Count(&count).Error)
+				assert.Zero(t, count)
+				require.Eventually(t, func() bool {
+					var u model.User
+					var tok model.Token
+					return db.First(&u, user.Id).Error == nil && db.First(&tok, token.Id).Error == nil && u.Quota == initial && tok.RemainQuota == initial
+				}, 3*time.Second, 10*time.Millisecond)
+			}
+		})
+	}
+}
+
+func TestArkVideoOptions(t *testing.T) {
+	db := modelManagementDB(t, "sqlite", "")
+	require.NoError(t, db.AutoMigrate(&model.SystemTask{}))
+	previous := system_setting.ArkVideoSnapshot()
+	t.Cleanup(func() {
+		values, err := config.ConfigToMap(&previous)
+		require.NoError(t, err)
+		require.NoError(t, config.UpdateConfigFromMap(config.GlobalConfig.Get("ark_video"), values))
+	})
+	secret := strings.Repeat("A", 43) + "="
+	const url = "http://127.0.0.1:3109/internal/assets/resolve"
+	for _, tc := range []struct {
+		key, value string
+		ok         bool
+	}{
+		{"url", url, true}, {"secret", secret, true}, {"resolve", "true", true}, {"task_header", "true", true},
+		{"secret", "  ", true}, {"secret", "invalid", false}, {"url", "http://user:pass@localhost/internal/assets/resolve", false}, {"resolve", "not-a-bool", false},
+	} {
+		var response struct{ Success bool }
+		modelManagementRequest(t, UpdateOption, http.MethodPut, "/api/option/", OptionUpdateRequest{Key: "ark_video." + tc.key, Value: tc.value}, &response)
+		require.Equal(t, tc.ok, response.Success, tc.key)
+	}
+	want := system_setting.ArkVideoSettings{Resolve: true, TaskHeader: true, URL: url, Secret: secret}
+	require.Equal(t, want, system_setting.ArkVideoSnapshot())
+	rec := modelManagementRequest(t, GetOptions, http.MethodGet, "/api/option/", nil, nil)
+	assert.NotContains(t, rec.Body.String(), secret)
+	assert.NotContains(t, rec.Body.String(), "ark_video.secret")
+	assert.Contains(t, rec.Body.String(), "ark_video.task_header")
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"ark_video.resolve": "false", "ark_video.secret": ""}))
+	require.NoError(t, model.LoadOptionsFromDatabase())
+	require.Equal(t, want, system_setting.ArkVideoSnapshot())
 }

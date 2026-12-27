@@ -201,6 +201,18 @@ func UpdateOption(c *gin.Context) {
 	default:
 		option.Value = fmt.Sprintf("%v", option.Value)
 	}
+	if strings.HasPrefix(option.Key, "ark_video.") {
+		value := strings.TrimSpace(option.Value.(string))
+		if option.Key == "ark_video.secret" && value == "" {
+			c.JSON(http.StatusOK, gin.H{"success": true, "message": ""})
+			return
+		}
+		if !system_setting.ValidArkOption(option.Key, value) {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		option.Value = value
+	}
 	switch option.Key {
 	case "QuotaForInviter", "QuotaForInvitee":
 		if isPositiveOptionValue(option.Value.(string)) && !operation_setting.IsPaymentComplianceConfirmed() {

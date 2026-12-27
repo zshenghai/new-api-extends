@@ -19,6 +19,7 @@ import (
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay"
+	jspluginadaptor "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -520,6 +521,10 @@ type taskSubmissionOutcome struct {
 }
 
 func RelayTask(c *gin.Context) {
+	if pluginruntime.IsArkVideoCreate(c) {
+		c.Request.Header.Del(pluginruntime.ArkTaskHeader)
+		c.Writer.Header().Del(pluginruntime.ArkTaskHeader)
+	}
 	var relayInfo *relaycommon.RelayInfo
 	var taskErr *taskdto.TaskError
 	// Registered first so that it runs last: the request plugins' report
@@ -706,6 +711,9 @@ func executeTaskSubmissionWith(
 			break
 		}
 
+		if _, local := taskErr.Error.(*jspluginadaptor.ArkAssetError); local {
+			return nil, taskErr
+		}
 		taskAPIError := taskSubmissionAPIError(taskErr)
 		relayInfo.LastError = taskAPIError
 		decision := decideTaskRetry(c, taskErr, common.RetryTimes-retryParam.GetRetry())
@@ -896,6 +904,7 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 				viewValue, valueErr := taskPluginProtocolJSONValue(view)
 				if valueErr == nil {
 					if body, callErr := pinned.Plugin.Engine.CallPath(c.Request.Context(), "native", []string{pinned.Route.Render}, requestContext.JSValue(), viewValue); callErr == nil {
+						setArkTaskHeader(c, outcome, body)
 						if replyErr := middleware.WriteNativeReply(c, http.StatusOK, body); replyErr == nil {
 							diagnostics.present(outcome.Task, "native_presenter")
 							return
@@ -925,6 +934,7 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 		createdAt = outcome.Task.SubmitTime
 	}
 	diagnostics.present(outcome.Task, "host_fallback")
+	setArkTaskHeader(c, outcome, nil)
 	c.JSON(http.StatusOK, map[string]any{
 		"id":         outcome.Task.TaskID,
 		"task_id":    outcome.Task.TaskID,
@@ -940,6 +950,10 @@ func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
 	// The client of a relayed event stream already has the vendor's events,
 	// including any error event; nothing can follow them.
 	if c.Writer.Written() {
+		return
+	}
+	if _, local := taskErr.Error.(*jspluginadaptor.ArkAssetError); local {
+		c.JSON(taskErr.StatusCode, gin.H{"error": gin.H{"code": taskErr.Code, "message": taskErr.Message}})
 		return
 	}
 	if middleware.RespondTaskPluginError(c, taskErr) {

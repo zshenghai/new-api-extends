@@ -111,6 +111,12 @@ git push --no-follow-tags --force-with-lease="refs/heads/$topic:$remote_tip" ori
 
 销售定价的接入清单、表结构和升级验证见[销售定价与待验事项](extend-roadmap.md#销售定价与待验事项)。
 
+### 火山视频接入复核
+
+升级时核对 `setting/system_setting/extend-ark.go` 的 `ark_video.{resolve,url,secret,task_header}` 注册、Root 选项过滤与节点重载。确认豆包内置件和同名安装件仍使用 `createTask`、`requestBody.vendorBody.content`、成功回包 `id` 及平台 ID 渲染。保留任务适配器校验阶段的逐次映射、非 2xx 消息还原、控制器本地错误短路和持久化结算后写头。复核请求头覆盖后清理、浏览器预检及原有 CORS 可读头。独立运行 `go test ./controller ./router -run TestArkVideo -count=1`，前端运行 `bun run test src/features/system-settings/integrations/__tests__/extend-ark-video.test.tsx`。
+
+仅开放内部解析路径给 New API 主机，按服务端实际观察到的容器出口地址设置来源白名单，不信任客户转发头。同机迁移先验证专用容器网络或宿主私网地址再撤旧来源，容器的回环指向自身。先验证关停状态、无素材创建与原 Token 回查，再单开任务头，最后验证跨库重试和解析失败退款后启用素材转换。各节点同步完成前避免混用新旧配置。详见[火山视频](extend-guide.md#火山视频)。
+
 ## 本地基线
 
 在仓库根目录运行 `git status -sb` 和 `git log -1 --oneline`。确认 `origin` 指向本 Fork，`upstream` 指向官方仓库。用 `git merge-base --is-ancestor <官方标签> HEAD` 核对目标版本是否已经合入。退出码为 0 代表该提交已包含在本地历史中。历史验收结果只适用于当时的代码和环境。
