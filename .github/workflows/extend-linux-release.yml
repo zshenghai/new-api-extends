@@ -1,0 +1,95 @@
+name: MidCloud Linux amd64 release
+run-name: Linux amd64 ${{ inputs.source }} batch ${{ inputs.batch }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Full commit SHA already merged into midcloud
+        type: string
+        required: true
+      batch:
+        description: Same positive batch number as the Docker build
+        type: string
+        required: true
+        default: '1'
+
+permissions:
+  contents: read
+
+concurrency: midcloud-linux-release
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/midcloud'
+    runs-on: ubuntu-latest
+    env:
+      SOURCE: ${{ inputs.source }}
+      BATCH: ${{ inputs.batch }}
+      UPSTREAM_REMOTE: https://github.com/QuantumNous/new-api.git
+    outputs:
+      tag: ${{ steps.build.outputs.tag }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the selected release source
+        run: |
+          set -euo pipefail
+          [[ $SOURCE =~ ^[0-9a-f]{40}$ && $BATCH =~ ^[1-9][0-9]{0,8}$ ]]
+          git merge-base --is-ancestor "$SOURCE" "$GITHUB_SHA"
+          git checkout --detach "$SOURCE"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: '1.4.4'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: build
+        run: |
+          set -euo pipefail
+          version=$(bash bin/extend-build.sh version "$BATCH")
+          tag=midcloud-${version#*+midcloud.}
+          tag=${tag%.*}-${tag##*.}
+          [[ $tag =~ ^midcloud-[0-9]{8}\.[0-9]+-[0-9a-f]+$ ]]
+          bash bin/extend-build.sh native "$BATCH"
+          cd build
+          test "$(./new-api-$tag --version)" = "$version"
+          sha256sum "new-api-$tag" > "new-api-$tag.sha256"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: linux-amd64
+          path: |
+            build/new-api-${{ steps.build.outputs.tag }}
+            build/new-api-${{ steps.build.outputs.tag }}.sha256
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: linux-amd64
+      - name: Publish only a new version using the workflow token
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          SOURCE: ${{ inputs.source }}
+        run: |
+          set -euo pipefail
+          [[ $TAG =~ ^midcloud-[0-9]{8}\.[0-9]+-[0-9a-f]+$ ]]
+          sha256sum -c "new-api-$TAG.sha256"
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq 'length')
+          test "$refs" = 0
+          gh release create "$TAG" --target "$SOURCE" --latest=false \
+            --title "$TAG Linux amd64" --notes "Source commit: $SOURCE" \
+            "new-api-$TAG" "new-api-$TAG.sha256"

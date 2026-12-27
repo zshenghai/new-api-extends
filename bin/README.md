@@ -33,3 +33,30 @@ bash bin/extend-build.sh docker 1
 - 例如 `v1.0.0-rc.53+midcloud.20261220.1.df9012287` 表示基于官方 rc.53、提交日期为北京时间 2026-12-20、第 1 批、提交号为 `df9012287`。批次默认 1，同日再次发行时手动递增。重建同一版时沿用原批次。保留 `+` 分隔符，官方比较器会忽略后面的构建信息。
 - `native` 在干净工作区用 Bun 和 Go 生成 `build/new-api-midcloud-20261220.1-df9012287`，默认 Linux amd64。运行程序加 `--version` 可核验。服务环境变量 `VERSION` 会覆盖内置版本，部署前检查是否残留旧值。
 - `docker` 使用 Git 2.38+ 的归档功能和原 Dockerfile 构建本地镜像，如 `new-api:midcloud-20261220.1-df9012287`。仅归档中注入 `VERSION`，仓库文件保持不变。上述命令均不打 Git 标签、不推送、不部署。直接使用原始构建命令或上游工作流不会自动附加 MidCloud 标识。
+
+## 发布独立 Linux amd64 程序
+
+在 Fork 的 `midcloud` 上手动运行 [MidCloud Linux amd64 release](../.github/workflows/extend-linux-release.yml)。输入已合入主线的完整源码提交号和 Docker 构建批次。工作流从该提交构建前端和静态程序，校验版本，仅发布程序与 SHA-256 文件。公开仓库的 Release 也公开，先完成[脱敏检查](../extend-docs/extend-maintenance.md#插件公开与脱敏)。保持工作流内置令牌发布，避免手动推标签触发其他发布。已占用的标签不可覆盖。
+
+在已核实的 Fork 工作树用 Bash 触发。确认源码提交与镜像一致，工作流自身的提交可以更新。
+
+```bash
+read -rp '源码完整 SHA: ' source_sha
+read -rp '镜像批次: ' batch
+read -rp 'GitHub owner/repo: ' repo
+gh workflow run extend-linux-release.yml --repo "$repo" --ref midcloud -f source="$source_sha" -f batch="$batch"
+```
+
+发布成功后，在服务器的空暂存目录执行。输入公开 Fork 的 owner/repo 和已核实的镜像版本标签，核对 Release 指向的源码及页面资产摘要。校验失败立即停止，按[双实例升级检查单](../extend-docs/extend-deployment.md)分段安装与切流。
+
+```bash
+read -rp 'GitHub owner/repo: ' repo
+read -rp 'midcloud 版本标签: ' tag
+file="new-api-$tag"
+url="https://github.com/$repo/releases/download/$tag"
+test ! -e "$file" && test ! -e "$file.sha256" &&
+curl -fL --retry 3 "$url/$file" -o "$file" &&
+curl -fL --retry 3 "$url/$file.sha256" -o "$file.sha256" &&
+sha256sum -c "$file.sha256" &&
+chmod 700 "$file" && "./$file" --version
+```
