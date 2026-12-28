@@ -1,0 +1,12 @@
+# Keep every unreviewed plugin, fixture and rollback copy local.
+*
+!/.gitignore
+!/README.md
+!/alibaba/
+!/doubao/
+!/kling/
+!/magi-2/
+!/*/plugin.js
+!/*/plugin.test.mjs
+!/*/README.md
+!/*/SHA256SUMS

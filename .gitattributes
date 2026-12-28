@@ -13,6 +13,8 @@
 
 # JavaScript/TypeScript files
 *.js text eol=lf
+extend-plugin/**/*.mjs text eol=lf
+extend-plugin/**/SHA256SUMS text eol=lf
 *.jsx text eol=lf
 *.ts text eol=lf
 *.tsx text eol=lf
