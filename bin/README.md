@@ -34,29 +34,24 @@ bash bin/extend-build.sh docker 1
 - `native` 在干净工作区用 Bun 和 Go 生成 `build/new-api-midcloud-20261220.1-df9012287`，默认 Linux amd64。运行程序加 `--version` 可核验。服务环境变量 `VERSION` 会覆盖内置版本，部署前检查是否残留旧值。
 - `docker` 使用 Git 2.38+ 的归档功能和原 Dockerfile 构建本地镜像，如 `new-api:midcloud-20261220.1-df9012287`。仅归档中注入 `VERSION`，仓库文件保持不变。上述命令均不打 Git 标签、不推送、不部署。直接使用原始构建命令或上游工作流不会自动附加 MidCloud 标识。
 
-## 发布独立 Linux amd64 程序
+## 联合发布 Linux amd64 与 Docker 镜像
 
-在 Fork 的 `midcloud` 上手动运行 [MidCloud Linux amd64 release](../.github/workflows/extend-linux-release.yml)。输入已合入主线的完整源码提交号和 Docker 构建批次。工作流从该提交构建前端和静态程序，校验版本，仅发布程序与 SHA-256 文件。公开仓库的 Release 也公开，先完成[脱敏检查](../extend-docs/extend-maintenance.md#插件公开与脱敏)。保持工作流内置令牌发布，避免手动推标签触发其他发布。已占用的标签不可覆盖。
+在 [MidCloud Linux amd64 and Docker release](../.github/workflows/extend-linux-release.yml) 手动发布。公开仓库的 Release、镜像和构建产物均按公开材料审查，先完成[脱敏检查](../extend-docs/extend-maintenance.md#插件公开与脱敏)。原有多平台、Docker、Electron 工作流另有标签触发器。不要手动推 Git 标签或使用个人 GitHub 令牌替换内置令牌。
 
-在已核实的 Fork 工作树用 Bash 触发。确认源码提交与镜像一致，工作流自身的提交可以更新。
+### 首次配置
+
+1. Docker Hub → Account settings → Personal access tokens，创建专用、有期限的 Read & Write 令牌。使用仅能写入目标仓库的账号，勿授予 Delete。Docker Hub 标签保护可选。工作流会在推送前检查版本是否已占用。未启用保护时，请避免其他发布者同时写入同一标签。
+2. GitHub Fork → Settings → Environments → New environment，创建 `midcloud-docker`。Deployment branches and tags 选择 Selected branches and tags，仅允许分支 `midcloud`，建议启用审核。用 Add environment secret 添加 `DOCKERHUB_USERNAME`（登录名）和 `DOCKERHUB_TOKEN`（上述令牌）。旧工作流引用同名变量，避免把这两个值设为仓库级或组织级密钥。不要把令牌写入命令、源码、手动输入或日志。
+3. 构建任务仅需读取代码。Docker 任务只在推送步骤注入上述值，固定目标见工作流 `IMAGE`。发布任务仅用内置 `GITHUB_TOKEN` 写 Release，仓库策略需允许该任务的 `contents: write`。
+
+### 触发与核验
+
+在 Actions 选上述工作流 → Run workflow，分支选 `midcloud`，`source` 填已审查且已合入主线的完整 40 位小写提交号，`batch` 填未占用的正整数批次。也可在 Bash 替换以下占位符后执行。
 
 ```bash
-read -rp '源码完整 SHA: ' source_sha
-read -rp '镜像批次: ' batch
-read -rp 'GitHub owner/repo: ' repo
-gh workflow run extend-linux-release.yml --repo "$repo" --ref midcloud -f source="$source_sha" -f batch="$batch"
+gh workflow run extend-linux-release.yml --repo '<GitHub组织或账号>/<仓库>' --ref midcloud -f source='<源码提交号>' -f batch='<批次>'
 ```
 
-发布成功后，在服务器的空暂存目录执行。输入公开 Fork 的 owner/repo 和已核实的镜像版本标签，核对 Release 指向的源码及页面资产摘要。校验失败立即停止，按[双实例升级检查单](../extend-docs/extend-deployment.md)分段安装与切流。
+两种构建均使用该源码及批次，分别嵌入前端，校验程序版本后仅推送版本镜像。远端摘要核对成功后，创建指向源码提交的同名 Git 标签和 Release，仅附程序与 SHA-256 文件。不会更新 `latest`。核对三个任务均成功、标签指向、Release 说明中的镜像摘要与 Hub 一致，再按[部署检查单](../extend-docs/extend-deployment.md)下载和更新。
 
-```bash
-read -rp 'GitHub owner/repo: ' repo
-read -rp 'midcloud 版本标签: ' tag
-file="new-api-$tag"
-url="https://github.com/$repo/releases/download/$tag"
-test ! -e "$file" && test ! -e "$file.sha256" &&
-curl -fL --retry 3 "$url/$file" -o "$file" &&
-curl -fL --retry 3 "$url/$file.sha256" -o "$file.sha256" &&
-sha256sum -c "$file.sha256" &&
-chmod 700 "$file" && "./$file" --version
-```
+若推送前失败，修正后重跑并确认版本仍空闲。若只有 Release 任务失败，在一天内检查 Git 标签、草稿及资产，确认均未创建且镜像摘要未变，再选 Re-run failed jobs，仅重跑发布任务。若镜像已推但摘要核验失败、出现残留标签或草稿、产物过期，保留现场并核查，另选新批次完整发布。不要覆盖原版本。

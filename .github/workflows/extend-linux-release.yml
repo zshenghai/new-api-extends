@@ -1,4 +1,4 @@
-name: MidCloud Linux amd64 release
+name: MidCloud Linux amd64 and Docker release
 run-name: Linux amd64 ${{ inputs.source }} batch ${{ inputs.batch }}
 
 on:
@@ -9,7 +9,7 @@ on:
         type: string
         required: true
       batch:
-        description: Same positive batch number as the Docker build
+        description: Positive release batch for both outputs
         type: string
         required: true
         default: '1'
@@ -19,9 +19,12 @@ permissions:
 
 concurrency: midcloud-linux-release
 
+env:
+  IMAGE: zshworkdocker/new-api-extends
+
 jobs:
   build:
-    if: github.ref == 'refs/heads/midcloud'
+    if: github.repository == 'zshenghai/new-api-extends' && github.ref == 'refs/heads/midcloud'
     runs-on: ubuntu-latest
     env:
       SOURCE: ${{ inputs.source }}
@@ -29,6 +32,7 @@ jobs:
       UPSTREAM_REMOTE: https://github.com/QuantumNous/new-api.git
     outputs:
       tag: ${{ steps.build.outputs.tag }}
+      artifact: ${{ steps.build.outputs.artifact }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -55,31 +59,91 @@ jobs:
           tag=midcloud-${version#*+midcloud.}
           tag=${tag%.*}-${tag##*.}
           [[ $tag =~ ^midcloud-[0-9]{8}\.[0-9]+-[0-9a-f]+$ ]]
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            echo "Git tag already exists: $tag" >&2
+            exit 1
+          fi
+          DOCKER_DEFAULT_PLATFORM=linux/amd64 bash bin/extend-build.sh docker "$BATCH"
+          test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "new-api:$tag")" = linux/amd64
+          test "$(docker run --rm --network none "new-api:$tag" --version)" = "$version"
           bash bin/extend-build.sh native "$BATCH"
           cd build
           test "$(./new-api-$tag --version)" = "$version"
           sha256sum "new-api-$tag" > "new-api-$tag.sha256"
+          docker save -o image.tar "new-api:$tag"
+          echo "artifact=linux-amd64-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: linux-amd64
+          name: ${{ steps.build.outputs.artifact }}
           path: |
+            build/image.tar
             build/new-api-${{ steps.build.outputs.tag }}
             build/new-api-${{ steps.build.outputs.tag }}.sha256
           retention-days: 1
           if-no-files-found: error
 
-  publish:
+  docker:
     needs: build
+    runs-on: ubuntu-latest
+    permissions: {}
+    environment: midcloud-docker
+    env:
+      TAG: ${{ needs.build.outputs.tag }}
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: ${{ needs.build.outputs.artifact }}
+      - name: Require an unused version in the public repository
+        run: |
+          set -euo pipefail
+          [[ $TAG =~ ^midcloud-[0-9]{8}\.[0-9]+-[0-9a-f]+$ ]]
+          docker load -i image.tar
+          docker tag "new-api:$TAG" "$IMAGE:$TAG"
+          url="https://hub.docker.com/v2/repositories/$IMAGE"
+          curl -fsS "$url/" | jq -e '.is_private == false' >/dev/null
+          status=$(curl -sS -o /dev/null -w '%{http_code}' "$url/tags/$TAG/")
+          if [[ $status != 404 ]]; then
+            echo "Tag is occupied or unavailable (HTTP $status)" >&2
+            exit 1
+          fi
+      - id: push
+        name: Push only the version tag and verify the remote digest
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$DOCKERHUB_USERNAME" && test -n "$DOCKERHUB_TOKEN" || exit 1
+          export DOCKER_CONFIG="$RUNNER_TEMP/docker-auth"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          trap 'rm -f "$DOCKER_CONFIG/config.json"' EXIT
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
+          unset DOCKERHUB_TOKEN DOCKERHUB_USERNAME
+          if result=$(docker buildx imagetools inspect "$IMAGE:$TAG" 2>&1) || [[ $result != *": not found" ]]; then
+            echo "Cannot confirm an unused Docker tag" >&2
+            exit 1
+          fi
+          docker push "$IMAGE:$TAG" | tee push.log
+          digest=$(awk '/digest: sha256:/{print $3}' push.log)
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools inspect "$IMAGE:$TAG" | grep -Ex "Digest:[[:space:]]+$digest"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [build, docker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: linux-amd64
+          name: ${{ needs.build.outputs.artifact }}
       - name: Publish only a new version using the workflow token
         env:
+          DIGEST: ${{ needs.docker.outputs.digest }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build.outputs.tag }}
@@ -87,9 +151,11 @@ jobs:
         run: |
           set -euo pipefail
           [[ $TAG =~ ^midcloud-[0-9]{8}\.[0-9]+-[0-9a-f]+$ ]]
+          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools inspect "$IMAGE:$TAG" | grep -Ex "Digest:[[:space:]]+$DIGEST"
           sha256sum -c "new-api-$TAG.sha256"
           refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq 'length')
           test "$refs" = 0
           gh release create "$TAG" --target "$SOURCE" --latest=false \
-            --title "$TAG Linux amd64" --notes "Source commit: $SOURCE" \
+            --title "$TAG Linux amd64" --notes "Source commit: $SOURCE / Docker: $IMAGE:$TAG ($DIGEST)" \
             "new-api-$TAG" "new-api-$TAG.sha256"
