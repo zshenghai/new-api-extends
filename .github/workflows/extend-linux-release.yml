@@ -1,7 +1,10 @@
 name: MidCloud Linux amd64 and Docker release
-run-name: Linux amd64 ${{ inputs.source }} batch ${{ inputs.batch }}
+run-name: Linux amd64 and Docker ${{ github.event_name == 'push' && github.ref_name || inputs.source }} ${{ inputs.batch }}
 
 on:
+  push:
+    tags:
+      - 'midcloud-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].[1-9]*-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]'
   workflow_dispatch:
     inputs:
       source:
@@ -24,13 +27,18 @@ env:
 
 jobs:
   build:
-    if: github.repository == 'zshenghai/new-api-extends' && github.ref == 'refs/heads/midcloud'
+    if: >-
+      github.repository == 'zshenghai/new-api-extends' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/midcloud') ||
+       (github.event_name == 'push' && github.ref_type == 'tag' &&
+        github.event.created && !github.event.deleted && !github.event.forced))
     runs-on: ubuntu-latest
     env:
-      SOURCE: ${{ inputs.source }}
+      SOURCE: ${{ github.event_name == 'push' && github.sha || inputs.source }}
       BATCH: ${{ inputs.batch }}
       UPSTREAM_REMOTE: https://github.com/QuantumNous/new-api.git
     outputs:
+      source: ${{ steps.source.outputs.sha }}
       tag: ${{ steps.build.outputs.tag }}
       artifact: ${{ steps.build.outputs.artifact }}
     steps:
@@ -38,11 +46,25 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check out the selected release source
+      - id: source
+        name: Check out the selected release source
         run: |
           set -euo pipefail
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            [[ $GITHUB_REF_NAME =~ ^midcloud-([0-9]{8})\.([1-9][0-9]{0,8})-([0-9a-f]{9})$ ]]
+            BATCH=${BASH_REMATCH[2]}
+            test "$GITHUB_REF" = "refs/tags/$GITHUB_REF_NAME"
+            test "$(git rev-parse "$GITHUB_REF")" = "$SOURCE"
+            test "$(TZ=UTC-8 git log -1 --format=%cd --date=format-local:%Y%m%d "$SOURCE")" = "${BASH_REMATCH[1]}"
+            test "${SOURCE:0:9}" = "${BASH_REMATCH[3]}"
+          fi
           [[ $SOURCE =~ ^[0-9a-f]{40}$ && $BATCH =~ ^[1-9][0-9]{0,8}$ ]]
-          git merge-base --is-ancestor "$SOURCE" "$GITHUB_SHA"
+          git merge-base --is-ancestor "$SOURCE" refs/remotes/origin/midcloud
+          if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            git merge-base --is-ancestor "$SOURCE" "$GITHUB_SHA"
+          fi
+          echo "BATCH=$BATCH" >> "$GITHUB_ENV"
+          echo "sha=$SOURCE" >> "$GITHUB_OUTPUT"
           git checkout --detach "$SOURCE"
           test "$(git rev-parse HEAD)" = "$SOURCE"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
@@ -59,7 +81,9 @@ jobs:
           tag=midcloud-${version#*+midcloud.}
           tag=${tag%.*}-${tag##*.}
           [[ $tag =~ ^midcloud-[0-9]{8}\.[0-9]+-[0-9a-f]+$ ]]
-          if git show-ref --verify --quiet "refs/tags/$tag"; then
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            test "$tag" = "$GITHUB_REF_NAME"
+          elif git show-ref --verify --quiet "refs/tags/$tag"; then
             echo "Git tag already exists: $tag" >&2
             exit 1
           fi
@@ -90,6 +114,7 @@ jobs:
     environment: midcloud-docker
     env:
       TAG: ${{ needs.build.outputs.tag }}
+      SOURCE: ${{ needs.build.outputs.source }}
     outputs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
@@ -100,6 +125,14 @@ jobs:
         run: |
           set -euo pipefail
           [[ $TAG =~ ^midcloud-[0-9]{8}\.[0-9]+-[0-9a-f]+$ ]]
+          ref=$(git ls-remote --refs "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$TAG")
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            test "$ref" = "$SOURCE"$'\t'"refs/tags/$TAG"
+          else
+            test -z "$ref"
+          fi
+          release=$(curl -sS -o /dev/null -w '%{http_code}' "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+          test "$release" = 404
           docker load -i image.tar
           docker tag "new-api:$TAG" "$IMAGE:$TAG"
           url="https://hub.docker.com/v2/repositories/$IMAGE"
@@ -147,15 +180,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.build.outputs.tag }}
-          SOURCE: ${{ inputs.source }}
+          SOURCE: ${{ needs.build.outputs.source }}
         run: |
           set -euo pipefail
           [[ $TAG =~ ^midcloud-[0-9]{8}\.[0-9]+-[0-9a-f]+$ ]]
           [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]
           docker buildx imagetools inspect "$IMAGE:$TAG" | grep -Ex "Digest:[[:space:]]+$DIGEST"
           sha256sum -c "new-api-$TAG.sha256"
-          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq 'length')
-          test "$refs" = 0
-          gh release create "$TAG" --target "$SOURCE" --latest=false \
+          ref=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.sha")
+          if [[ $GITHUB_EVENT_NAME == push ]]; then
+            test "$ref" = "$SOURCE"
+            args=(--verify-tag)
+          else
+            test -z "$ref"
+            args=(--target "$SOURCE")
+          fi
+          gh release create "$TAG" "${args[@]}" --latest=false \
             --title "$TAG Linux amd64" --notes "Source commit: $SOURCE / Docker: $IMAGE:$TAG ($DIGEST)" \
             "new-api-$TAG" "new-api-$TAG.sha256"

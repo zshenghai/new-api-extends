@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - '*'
+      - '!midcloud-*'
       - '!nightly*'
   workflow_dispatch:
     inputs:
