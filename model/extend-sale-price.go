@@ -163,7 +163,13 @@ type SaleQuotes struct {
 	Quotes       map[string]SaleQuote `json:"quotes"`
 }
 
-func saleScope(kind string, userID int, group string) string { return saleKey(kind, userID, group) }
+func saleScope(kind string, userID int, group string) string {
+	// Previously ignored default rules must stay outside pricing and history replay.
+	if kind == saleGroupRule && group == SaleDefaultRoute {
+		return saleKey(kind, userID, group, "v2")
+	}
+	return saleKey(kind, userID, group)
+}
 
 func activeSaleRatio(row ForkSalePrice, at int64) *int64 {
 	if row.EndsAt != nil && *row.EndsAt <= at {
@@ -261,7 +267,7 @@ func readSaleQuotes(tx *gorm.DB, id int, historicalGroup *string, models []strin
 		}
 		switch row.RecordKind {
 		case saleGroupRule:
-			if out.Group == SaleDefaultRoute || row.GroupName == nil || *row.GroupName != out.Group {
+			if out.Group == "auto" || row.GroupName == nil || *row.GroupName != out.Group {
 				continue
 			}
 		case saleUserRule:

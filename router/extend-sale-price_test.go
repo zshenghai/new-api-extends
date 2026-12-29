@@ -241,6 +241,7 @@ func TestSalesPricingAcrossKeysAndRetry(t *testing.T) {
 	require.NoError(t, model.DB.Create(&policyKey).Error)
 	save(`{"operation_id":"policy-group","group":"vip","model":"test-policy","action":"set","ratio":"0.70"}`)
 	save(fmt.Sprintf(`{"operation_id":"policy-user","user_id":%d,"model":"test-policy","action":"set","ratio":"0.82"}`, user.Id))
+	assert.Contains(t, listModels(), `"has_customer_price":true`)
 	impact, err := model.PreviewSalePolicy(context.Background(), admin.Role, model.SaleCustomerFirst)
 	require.NoError(t, err)
 	require.NotNil(t, impact)
@@ -271,13 +272,15 @@ func TestSalesPricingAcrossKeysAndRetry(t *testing.T) {
 	for _, buyer := range []*model.User{&ordinary, &vip} {
 		require.NoError(t, model.DB.Create(buyer).Error)
 	}
+	save(`{"operation_id":"default-a","group":"default","model":"test-A","action":"set","ratio":"0.73"}`)
+	assert.Contains(t, request(http.MethodGet, saleAPI+"?group=default&model=test-A", adminSession.AccessToken, "").Body.String(), `"group_ratio_scaled":730000000000`)
 	save(`{"operation_id":"plan-a","group":"vip","model":"test-A","action":"set","ratio":"0.8"}`)
 	save(`{"operation_id":"plan-b","group":"vip","model":"test-B","action":"set","ratio":"0.6"}`)
 	save(fmt.Sprintf(`{"operation_id":"plan-special","user_id":%d,"model":"test-B","action":"set","ratio":"0.55"}`, user.Id))
 	for _, tc := range []struct {
 		buyer model.User
 		a, b  int
-	}{{ordinary, 100, 100}, {vip, 80, 60}, {user, 80, 55}} {
+	}{{ordinary, 73, 100}, {vip, 80, 60}, {user, 80, 55}} {
 		key := model.Token{UserId: tc.buyer.Id, Group: "default", Name: tc.buyer.Username, Key: "plantest" + tc.buyer.Username, ExpiredTime: -1, UnlimitedQuota: true}
 		require.NoError(t, model.DB.Create(&key).Error)
 		charge(tc.buyer.Id, key.Key, "test-A", tc.a)

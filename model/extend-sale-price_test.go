@@ -71,13 +71,24 @@ func TestSalePriceRulesAndHistory(t *testing.T) {
 	require.NoError(t, err)
 	// Put the expiration at a UTC day boundary without waiting for wall time.
 	start := (now/86400+2)*86400 - 3
-	_, err = SaveSaleCommand(ctx, SaleCommand{OperationID: "invalid-default", Group: "default", Action: "set", Model: modelName, Ratio: "0.4"}, 99, common.RoleAdminUser, nil)
+	_, err = SaveSaleCommand(ctx, SaleCommand{OperationID: "invalid-auto", Group: "auto", Action: "set", Model: modelName, Ratio: "0.4"}, 99, common.RoleAdminUser, nil)
 	require.ErrorIs(t, err, ErrSaleInput)
+	buyer := User{Username: "default-client", Group: "default", AffCode: "a3"}
+	require.NoError(t, db.Create(&buyer).Error)
+	legacy := ForkSalePrice{RecordKind: saleGroupRule, RecordKey: saleKey(saleGroupRule, 0, "default", modelName, now),
+		ScopeKey: new(saleKey(saleGroupRule, 0, "default")), ModelKey: new(saleKey(modelName)), OriginModelName: new(modelName),
+		GroupName: new("default"), OperatorID: new(99), OperationID: new("ignored-default"), Action: new("set"), RatioScaled: new(int64(400_000_000_000)), EffectiveAt: &now}
+	require.NoError(t, db.Create(&legacy).Error)
+	preview, rules, err := PreviewSaleQuotes(ctx, 0, common.RoleAdminUser, "default", []string{modelName})
+	require.NoError(t, err)
+	assert.Empty(t, rules)
+	assert.Equal(t, SaleRatioOne, preview.Quotes[modelName].RatioScaled)
+	discount := save(SaleCommand{OperationID: "new-default", Group: "default", Model: modelName, Action: "set", Ratio: "0.72", EffectiveAt: start, EndsAt: start + 2})
 	save(SaleCommand{OperationID: "register-list-price", UserID: specialUser.Id, Model: "full", Action: "clear", OpeningOnly: true})
 	initial := saleKey("test-enable", now)
 	require.NoError(t, db.Create(&ForkSalePrice{RecordKind: saleActivation, RecordKey: initial, Action: new("enable"),
 		OperationID: &initial, EffectiveAt: new(start + 1), CreatedAt: now}).Error)
-	for _, user := range []User{groupUser, specialUser} {
+	for _, user := range []User{groupUser, specialUser, buyer} {
 		require.NoError(t, insertSaleMembership(db, user.Id, "", user.Group, 0, start+1, saleKey("initial", user.Id)))
 	}
 	g := save(SaleCommand{OperationID: "vip80", Group: "vip", Model: modelName, Action: "set", Ratio: "0.80", EffectiveAt: start})
@@ -120,6 +131,12 @@ func TestSalePriceRulesAndHistory(t *testing.T) {
 		}
 	}
 	require.NoError(t, replayThrough(start+2))
+	changes, _, _, err := ListSaleChanges(ctx, buyer.Id, common.RoleAdminUser, modelName, 0, 0, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, changes, 2)
+	assert.Equal(t, discount.ID, *changes[1].MatchedRuleID)
+	assert.EqualValues(t, 720_000_000_000, *changes[1].RatioScaled)
+	assert.Equal(t, SaleRatioOne, *changes[0].RatioScaled)
 	openingRows, _, _, err := ListSaleChanges(ctx, specialUser.Id, common.RoleAdminUser, "full", 0, 0, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, openingRows, 1)
@@ -241,7 +258,7 @@ func TestSalePriceRulesAndHistory(t *testing.T) {
 	_, err = SaveSaleCommand(ctx, SaleCommand{OperationID: "ignored", UserID: specialUser.Id, Model: "tie", Action: "set", Ratio: "0.8", EffectiveAt: start + 18}, 98, common.RoleAdminUser, nil)
 	require.NoError(t, err)
 	require.NoError(t, replayThrough(start+18))
-	changes, _, _, err := ListSaleChanges(ctx, specialUser.Id, common.RoleAdminUser, "tie", 0, 0, 0, 10)
+	changes, _, _, err = ListSaleChanges(ctx, specialUser.Id, common.RoleAdminUser, "tie", 0, 0, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, changes, 1)
 	assert.Equal(t, winner.ID, *changes[0].SourceID)

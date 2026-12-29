@@ -33,6 +33,42 @@ function renderCustomer() {
 
 afterEach(() => vi.restoreAllMocks())
 
+it('scrolls the table independently and resets pagination when filtering customer rules', async () => {
+  const models = Array.from({ length: 23 }, (_, i) => ({
+    ...legacyModel,
+    model: `demo-${i}`,
+    has_customer_price: i === 21,
+  }))
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { enabled: false, models } },
+  })
+  const user = renderCustomer()
+  const region = await screen.findByRole('region', {
+    name: 'Current model multipliers',
+  })
+  expect(region).toHaveClass('overflow-auto', 'min-h-0')
+  expect(within(region).getAllByRole('row')).toHaveLength(21)
+  expect(within(region).queryByRole('navigation')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Go to next page' }))
+  expect(screen.getByText('demo-22')).toBeVisible()
+  await user.selectOptions(
+    screen.getByLabelText('Customer special price'),
+    'special'
+  )
+  expect(screen.getByText('demo-21')).toBeVisible()
+  expect(screen.queryByText('demo-22')).toBeNull()
+  await user.type(screen.getByRole('searchbox'), 'DEMO-0')
+  expect(screen.getByText('No models available')).toBeVisible()
+  await user.selectOptions(
+    screen.getByLabelText('Customer special price'),
+    'all'
+  )
+  expect(screen.getByText('demo-0')).toBeVisible()
+  await user.clear(screen.getByRole('searchbox'))
+  await user.selectOptions(screen.getByLabelText('Rows per page'), '50')
+  expect(screen.getByText('demo-22')).toBeVisible()
+})
+
 it('shows only model and current legacy multipliers, then loads history for the selected model', async () => {
   const get = vi.spyOn(api, 'get').mockImplementation(async (path, config) => {
     const params = config?.params as { view?: string } | undefined

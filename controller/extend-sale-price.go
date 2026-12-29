@@ -80,7 +80,7 @@ func GetSalePricing(c *gin.Context) {
 	}
 	var groups []string
 	for group := range ratio_setting.GetGroupRatioCopy() {
-		if group != "auto" && group != model.SaleDefaultRoute {
+		if group != "auto" {
 			groups = append(groups, group)
 		}
 	}
@@ -94,11 +94,12 @@ type customerSaleRoute struct {
 }
 
 type customerSaleModel struct {
-	Model        string              `json:"model"`
-	Available    bool                `json:"available"`
-	HasBasePrice bool                `json:"has_base_price"`
-	RatioScaled  *int64              `json:"ratio_scaled,omitempty"`
-	LegacyRoutes []customerSaleRoute `json:"legacy_routes,omitempty"`
+	Model            string              `json:"model"`
+	Available        bool                `json:"available"`
+	HasBasePrice     bool                `json:"has_base_price"`
+	RatioScaled      *int64              `json:"ratio_scaled,omitempty"`
+	HasCustomerPrice bool                `json:"has_customer_price,omitempty"`
+	LegacyRoutes     []customerSaleRoute `json:"legacy_routes,omitempty"`
 }
 
 func getCustomerSaleModels(c *gin.Context, id int) {
@@ -121,7 +122,7 @@ func getCustomerSaleModels(c *gin.Context, id int) {
 	}
 	rows := make([]customerSaleModel, 0, len(routes))
 	for name, groups := range routes {
-		row := customerSaleModel{Model: name, Available: len(groups) > 0}
+		row := customerSaleModel{Model: name, Available: len(groups) > 0, HasCustomerPrice: quotes.Quotes[name].CustomerRatio != nil}
 		if row.Available {
 			item := pricing[name]
 			item.ModelName = name

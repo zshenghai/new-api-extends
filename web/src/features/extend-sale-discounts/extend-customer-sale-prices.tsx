@@ -2,7 +2,11 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { StaticDataTable } from '@/components/data-table'
+import {
+  DataTablePagination,
+  StaticDataTable,
+  useDataTable,
+} from '@/components/data-table'
 import {
   sideDrawerContentClassName,
   sideDrawerHeaderClassName,
@@ -11,6 +15,8 @@ import {
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
 import {
   Sheet,
   SheetContent,
@@ -42,6 +48,31 @@ export function CustomerSalePrices(props: { userId: number }) {
     queryKey: ['sale-discounts', 'customer-models', props.userId],
     queryFn: () => getCustomerSaleModels(props.userId),
     refetchInterval: 10000,
+  })
+
+  const [search, setSearch] = useState('')
+  const [specialOnly, setSpecialOnly] = useState(false)
+  const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 20 })
+  const query = search.trim().toLowerCase()
+  const models = (prices.data?.models ?? []).filter(
+    (row) =>
+      (!specialOnly || row.has_customer_price) &&
+      row.model.toLowerCase().includes(query)
+  )
+  const { pageIndex, pageSize } = pagination
+  const { table } = useDataTable({
+    data: models,
+    columns: [],
+    pagination,
+    onPaginationChange: setPagination,
+    autoResetPageIndex: false,
+    columnVisibilityStorageKey: false,
+    columnSizingStorageKey: false,
+    ensurePageInRange: (count) => {
+      if (prices.isSuccess && pageIndex > Math.max(0, count - 1)) {
+        setPagination({ pageIndex: Math.max(0, count - 1), pageSize })
+      }
+    },
   })
 
   function multiplier(row: CustomerSaleModel) {
@@ -106,8 +137,8 @@ export function CustomerSalePrices(props: { userId: number }) {
   }
 
   return (
-    <div className={sideDrawerFormClassName()}>
-      <div className='flex flex-wrap items-center justify-between gap-2'>
+    <div className={sideDrawerFormClassName('gap-3 overflow-hidden')}>
+      <div className='flex shrink-0 flex-wrap items-center justify-between gap-2'>
         <p className='text-muted-foreground text-sm'>
           {prices.data?.enabled === false
             ? t('Legacy prices apply. Multipliers may differ by route.')
@@ -121,11 +152,45 @@ export function CustomerSalePrices(props: { userId: number }) {
           {t('Add special price')}
         </Button>
       </div>
+      <div className='flex shrink-0 flex-wrap items-center gap-2'>
+        <Input
+          type='search'
+          className='min-w-32 flex-1'
+          aria-label={t('Search models')}
+          placeholder={t('Search model name...')}
+          value={search}
+          onChange={(event) => {
+            setSearch(event.target.value)
+            table.setPageIndex(0)
+          }}
+        />
+        <NativeSelect
+          aria-label={t('Customer special price')}
+          value={specialOnly ? 'special' : 'all'}
+          onChange={(event) => {
+            setSpecialOnly(event.target.value === 'special')
+            table.setPageIndex(0)
+          }}
+        >
+          <NativeSelectOption value='all'>{t('All models')}</NativeSelectOption>
+          <NativeSelectOption value='special'>
+            {t('With customer special prices')}
+          </NativeSelectOption>
+        </NativeSelect>
+      </div>
       {prices.isPending && <LoadingState />}
       {prices.isError && <ErrorState onRetry={() => void prices.refetch()} />}
       {prices.isSuccess && (
         <StaticDataTable
-          data={prices.data.models}
+          key={JSON.stringify([query, specialOnly, pageIndex, pageSize])}
+          className='min-h-0 flex-1 overflow-auto overscroll-contain'
+          containerProps={{
+            role: 'region',
+            'aria-label': t('Current model multipliers'),
+            tabIndex: 0,
+          }}
+          tableProps={{ withContainer: false }}
+          data={table.getRowModel().rows.map((row) => row.original)}
           getRowKey={(row) => row.model}
           emptyContent={t('No models available')}
           columns={[
@@ -146,6 +211,27 @@ export function CustomerSalePrices(props: { userId: number }) {
             { id: 'ratio', header: t('Current multiplier'), cell: multiplier },
           ]}
         />
+      )}
+      {prices.isSuccess && (
+        <div className='flex shrink-0 items-center gap-3'>
+          <NativeSelect
+            aria-label={t('Rows per page')}
+            value={pageSize}
+            onChange={(event) =>
+              setPagination({
+                pageIndex: 0,
+                pageSize: Number(event.target.value),
+              })
+            }
+          >
+            {[20, 50, 100].map((size) => (
+              <NativeSelectOption key={size} value={size}>
+                {size}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+          <DataTablePagination table={table} compact />
+        </div>
       )}
     </div>
   )

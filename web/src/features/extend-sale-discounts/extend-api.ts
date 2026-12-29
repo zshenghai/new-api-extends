@@ -58,6 +58,7 @@ export type CustomerSaleModel = {
   model: string
   available: boolean
   has_base_price: boolean
+  has_customer_price?: boolean
   ratio_scaled?: number
   legacy_routes?: { group: string; ratio: number }[]
 }

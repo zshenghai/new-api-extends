@@ -48,7 +48,7 @@ func (cmd SaleCommand) record() (ForkSalePrice, error) {
 		if cmd.UserID > 0 {
 			row.RecordKind, row.UserID = saleUserRule, &cmd.UserID
 		} else {
-			if !validSaleName(cmd.Group, 64) || cmd.Group == "auto" || cmd.Group == SaleDefaultRoute {
+			if !validSaleName(cmd.Group, 64) || cmd.Group == "auto" {
 				return row, ErrSaleInput
 			}
 			row.RecordKind, row.GroupName = saleGroupRule, &cmd.Group
@@ -197,6 +197,9 @@ func SaveSaleCommand(ctx context.Context, cmd SaleCommand, operator, role int, v
 			row.RecordKey = saleKey("cancel", cmd.CancelID)
 		} else if row.OriginModelName != nil {
 			row.RecordKey = saleKey(row.RecordKind, cmd.UserID, cmd.Group, cmd.Model, at)
+			if cmd.Group == SaleDefaultRoute {
+				row.RecordKey = saleKey(*row.ScopeKey, cmd.Model, at)
+			}
 		} else {
 			row.RecordKey = saleKey(row.RecordKind, at)
 		}
@@ -407,12 +410,10 @@ func PreviewCustomerSaleModels(ctx context.Context, id, role int, usableGroups f
 			}
 		}
 		names := make([]string, 0, len(routes))
-		for name, groups := range routes {
-			if len(groups) > 0 {
-				names = append(names, name)
-			}
+		for name := range routes {
+			names = append(names, name)
 		}
-		quotes, err = readSaleQuotes(tx, id, &group, names, at, false)
+		quotes, err = readSaleQuotes(tx, id, &group, names, at, true)
 		return err
 	})
 	return quotes, routes, err
