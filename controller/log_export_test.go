@@ -2,12 +2,15 @@ package controller
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -164,6 +167,7 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, []any{"b-1", "a-1"}, exportedRequestIds(callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, upstreamQuery)))
 
 			t.Run("usage statistics", verifyLogStatsUserScope)
+			t.Run("customer usage export", verifyCustomerUsageExport)
 
 			t.Run("database outage", func(t *testing.T) {
 				verifyDatabaseOutageResponses(t, query)
@@ -284,6 +288,7 @@ func TestLogExportRules(t *testing.T) {
 		logSetting.UserExportEnabled = false
 		t.Cleanup(func() { logSetting.UserExportEnabled = previousSetting.UserExportEnabled })
 		disabled := callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, recent)
+		assert.Equal(t, "Log export is disabled", callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, recent+"&usage_dimension=date")[0]["message_key"])
 		require.Len(t, disabled, 1)
 		assert.Equal(t, "Log export is disabled", disabled[0]["message_key"])
 		assert.Equal(t, true, callLogHandler(t, ExportUserLogs, 3, common.RoleAdminUser, recent)[0]["success"], "administrators export their own logs even when users cannot")
@@ -295,6 +300,7 @@ func TestLogExportRules(t *testing.T) {
 		require.True(t, ok)
 		busy := callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, recent)
 		require.Len(t, busy, 1)
+		assert.Equal(t, busy, callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, recent+"&usage_dimension=date"))
 		assert.Equal(t, "Another log export is running. Try again after it finishes.", busy[0]["message_key"])
 		other := callLogHandler(t, ExportUserLogs, 2, common.RoleCommonUser, recent)
 		assert.Equal(t, true, other[len(other)-1]["success"], "other users are not blocked")
@@ -331,5 +337,245 @@ func TestAcquireLogExportLock(t *testing.T) {
 			assert.True(t, ok, "a finished export frees the user")
 			releaseAgain()
 		})
+	}
+}
+
+func verifyCustomerUsageExport(t *testing.T) {
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.ForkSalePrice{}))
+	require.NoError(t, model.DB.Create(&model.ForkSalePrice{RecordKind: "history_cursor", RecordKey: fmt.Sprintf("%x", sha256.Sum256([]byte(`["history_cursor"]`))), StateVersion: new(int64), CursorData: new(`{"through":1767455999}`)}).Error)
+	day := time.Date(2026, 1, 1, 0, 0, 0, 0, usageZone).Unix()
+	const task = `{"is_task":true,"task_id":"internal","usage_facts":{"seconds":8}}`
+	const delta = `{"is_task":true,"task_id":"internal","pre_consumed_quota":7,"actual_quota":14,"usage_facts":{"seconds":4.5}}`
+	logs := []model.Log{
+		{UserId: 51, CreatedAt: day - 1, Type: model.LogTypeConsume, Quota: 999},
+		{UserId: 51, CreatedAt: day, Type: model.LogTypeConsume, Quota: 10, PromptTokens: 10, CompletionTokens: 2, TokenName: "=1+1", ModelName: "alpha", Other: `{"cache_tokens":3,"cache_write_tokens":4,"cache_creation_tokens_1h":4,"admin_info":{"trace":"private"}}`},
+		{UserId: 51, CreatedAt: day + 86399, Type: model.LogTypeConsume, Quota: 7, Other: task, ModelName: "beta"},
+		{UserId: 51, CreatedAt: day + 86400, Type: model.LogTypeConsume, Quota: 7, Other: delta, ModelName: "beta"},
+		{UserId: 51, CreatedAt: day + 86401, Type: model.LogTypeConsume, Quota: 7, Other: delta, ModelName: "beta"},
+		{UserId: 51, CreatedAt: day + 172799, Type: model.LogTypeRefund, Quota: 12, ModelName: "beta"},
+		{UserId: 51, CreatedAt: day + 172800, Type: model.LogTypeConsume, Quota: 999},
+		{UserId: 52, CreatedAt: day, Type: model.LogTypeConsume, Quota: 999, ModelName: "private"},
+	}
+	for i := range logs {
+		require.NoError(t, model.LOG_DB.Create(&logs[i]).Error)
+	}
+	previous := common.QuotaPerUnit
+	common.QuotaPerUnit = 10000000
+	prevDisplay := operation_setting.GetGeneralSetting().QuotaDisplayType
+	operation_setting.GetGeneralSetting().QuotaDisplayType = "USD"
+	t.Cleanup(func() {
+		common.QuotaPerUnit = previous
+		operation_setting.GetGeneralSetting().QuotaDisplayType = prevDisplay
+	})
+	query := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d&user_id=52&username=other&usage_dimension=", day, day+172799)
+	for _, dimension := range []string{"date", "date_token", "date_model", "date_token_model"} {
+		res := callLogHandler(t, ExportUserLogs, 51, common.RoleCommonUser, query+dimension)[0]
+		require.Equal(t, true, res["success"])
+		assert.NotContains(t, fmt.Sprint(res), "private")
+		assert.NotContains(t, fmt.Sprint(res), "internal")
+		rows := res["data"].(map[string]any)["rows"].([]any)
+		require.NotEmpty(t, rows)
+		require.Len(t, rows, 4)
+		var charge, refund, count int
+		for _, v := range rows {
+			row := v.(map[string]any)
+			assert.NotContains(t, row, "images")
+			assert.NotContains(t, row, "seconds")
+			c, err := strconv.Atoi(row["charge"].(string))
+			require.NoError(t, err)
+			r, err := strconv.Atoi(row["refund"].(string))
+			require.NoError(t, err)
+			charge += c
+			refund += r
+			count += int(row["count"].(float64))
+			if row["date"] == "2026-01-02" {
+				assert.Zero(t, row["count"])
+				assert.Nil(t, row["quantity"])
+				continue
+			}
+			assert.Equal(t, "2026-01-01", row["date"])
+			switch row["billing_unit"] {
+			case "tokens":
+				assert.Equal(t, "12", row["quantity"])
+				assert.EqualValues(t, 4, row["cache_write"])
+				assert.EqualValues(t, 3, row["cache_read"])
+				assert.EqualValues(t, 10, row["input"])
+				assert.EqualValues(t, 2, row["output"])
+			case "seconds":
+				assert.Equal(t, "4.5", row["quantity"])
+			default:
+				t.Fatal("unexpected usage unit")
+			}
+		}
+		assert.Equal(t, 24, charge)
+		assert.Equal(t, 12, refund)
+		assert.Equal(t, 2, count)
+		assert.Equal(t, strings.Contains(dimension, "token"), strings.Contains(fmt.Sprint(rows), "=1+1"))
+		assert.Equal(t, strings.Contains(dimension, "model"), strings.Contains(fmt.Sprint(rows), "alpha"))
+	}
+	verifyUsageRepricing(t, day, query)
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeTokens
+	res := callLogHandler(t, ExportUserLogs, 51, common.RoleCommonUser, query+"date")[0]
+	require.Equal(t, true, res["success"])
+	data := res["data"].(map[string]any)
+	assert.Equal(t, "USD", data["unit"])
+	refundRow := data["rows"].([]any)[2].(map[string]any)
+	assert.Equal(t, "0.0000012", refundRow["refund_amount"])
+	assert.Equal(t, "-0.0000012", refundRow["net_amount"])
+	assert.Equal(t, "0.0000007", data["rows"].([]any)[3].(map[string]any)["charge_amount"])
+
+	for _, invalid := range []string{
+		fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", day+1, day+86399),
+		fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", day, day+366*86400-1),
+		fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", day+86400, day+86399),
+		fmt.Sprintf("end_timestamp=%d", day+86399),
+	} {
+		assert.Equal(t, false, callLogHandler(t, ExportUserLogs, 51, common.RoleCommonUser, invalid+"&usage_dimension=date")[0]["success"])
+	}
+	assert.Equal(t, false, callLogHandler(t, ExportUserLogs, 0, common.RoleCommonUser, query+"date")[0]["success"])
+	assert.Equal(t, false, callLogHandler(t, ExportUserLogs, 51, common.RoleCommonUser, query+"other")[0]["success"])
+	assert.Empty(t, callLogHandler(t, ExportUserLogs, 53, common.RoleCommonUser, query+"date")[0]["data"].(map[string]any)["rows"])
+}
+
+func verifyUsageRepricing(t *testing.T, day int64, query string) {
+	const name = "sample"
+	require.NoError(t, model.DB.Create(&[]model.Option{
+		{Key: "billing_setting.billing_mode", Value: `{"sample":"tiered_expr","incomplete":"tiered_expr","video":"tiered_expr"}`},
+		{Key: "billing_setting.billing_expr", Value: `{"sample":"tier(\"now\",p*2+c*5)","incomplete":"tier(\"x\",p)*(header(\"mode\")==\"fast\"?2:1)","video":"tier(\"video\",u(\"seconds\")*0.1)"}`},
+		{Key: "ModelPrice", Value: `{"legacy":0.5}`},
+	}).Error)
+	for i, start := range []int64{day - 600, day + 3600, day + 7200, day + 2*86400} {
+		ratio := int64(800000000000)
+		if i%2 != 0 {
+			ratio = 600000000000
+		}
+		change := model.ForkSalePrice{RecordKind: "price_change", RecordKey: fmt.Sprintf("%064d", i+1), UserID: new(61), OriginModelName: new(name), EffectiveAt: &start, RatioScaled: &ratio, Boundary: new("opening"), SourceID: new(int64(11)), PolicyID: new(int64(33))}
+		if i != 0 {
+			change.Boundary = new("start")
+			change.OldRatioScaled = new(int64(1400000000000) - ratio)
+		}
+		require.NoError(t, model.DB.Create(&change).Error)
+		if i == 3 {
+			break
+		}
+		at := day + int64(i*3600)
+		other := fmt.Sprintf(`{"cache_tokens":0,"model_price":999,"admin_info":{"sale_quote":{"enabled":true,"model":"sample","accepted_at":%d,"ratio_scaled":%d,"policy":"private"}}}`, at, ratio)
+		require.NoError(t, model.LOG_DB.Create(&model.Log{UserId: 61, CreatedAt: at + 10, Type: model.LogTypeConsume, ModelName: name, TokenName: "one", Quota: 100 + i, PromptTokens: 100, CompletionTokens: 20, Other: other}).Error)
+		if i == 1 {
+			require.NoError(t, model.LOG_DB.Create(&model.Log{UserId: 61, CreatedAt: day + 86400, Type: model.LogTypeRefund, ModelName: name, TokenName: "one", Quota: 10, Other: other}).Error)
+		}
+	}
+	export := func(id int, dim string) []any {
+		res := callLogHandler(t, ExportUserLogs, id, common.RoleCommonUser, query+dim)[0]
+		require.Equal(t, true, res["success"])
+		assert.NotContains(t, fmt.Sprint(res), "private")
+		return res["data"].(map[string]any)["rows"].([]any)
+	}
+	for _, dim := range []string{"date", "date_token", "date_model", "date_token_model"} {
+		rows := export(61, dim)
+		if strings.Contains(dim, "model") {
+			require.Len(t, rows, 4)
+			for i, ratio := range []string{"0.8", "0.6", "0.8"} {
+				row := rows[i].(map[string]any)
+				assert.Equal(t, ratio, row["ratio"])
+				assert.Equal(t, "0.0003", row["list_amount"])
+				assert.Equal(t, fmt.Sprint(100+i), row["net"])
+			}
+			assert.Equal(t, "2025-12-31 23:50:00", rows[0].(map[string]any)["valid_from"])
+			assert.Equal(t, "2026-01-03 00:00:00", rows[2].(map[string]any)["valid_to"])
+		} else {
+			require.Len(t, rows, 2)
+			row := rows[0].(map[string]any)
+			assert.Equal(t, "mixed", row["ratio"])
+			assert.NotContains(t, row, "valid_from")
+			assert.Equal(t, "0.0009", row["list_amount"])
+			assert.Equal(t, "303", row["net"])
+		}
+		refund := rows[len(rows)-1].(map[string]any)
+		assert.Equal(t, "2026-01-01 01:00:00", refund["valid_from"])
+		assert.Equal(t, "2026-01-01 02:00:00", refund["valid_to"])
+		assert.Equal(t, "-10", refund["net"])
+		assert.NotContains(t, refund, "list_amount")
+	}
+	for _, l := range []model.Log{
+		{ModelName: "legacy", Other: `{"group_ratio":0.75}`},
+		{ModelName: "incomplete", PromptTokens: 1, Other: `{}`},
+		{ModelName: "video", Other: `{"is_task":true,"task_id":"job","task_sync":true,"usage_facts":{"seconds":4}}`},
+	} {
+		l.UserId = 62
+		l.CreatedAt = day
+		l.Type = model.LogTypeConsume
+		l.Quota = 50
+		require.NoError(t, model.LOG_DB.Create(&l).Error)
+	}
+	rows := export(62, "date_model")
+	require.Len(t, rows, 3)
+	assert.NotContains(t, rows[0], "list_amount")
+	assert.NotContains(t, rows[0], "ratio")
+	assert.Equal(t, "0.75", rows[1].(map[string]any)["ratio"])
+	assert.Equal(t, "0.5", rows[1].(map[string]any)["list_amount"])
+	assert.Equal(t, "0.4", rows[2].(map[string]any)["list_amount"])
+	for _, v := range export(62, "date") {
+		if v.(map[string]any)["billing_unit"] == "tokens" {
+			assert.NotContains(t, v, "list_amount")
+		}
+	}
+	require.NoError(t, model.LOG_DB.Create(&model.Log{UserId: 63, CreatedAt: day, Type: model.LogTypeConsume, ModelName: "incomplete", PromptTokens: 100, Quota: 5, Other: `{"request_rules":[{"cond":"header(\"mode\") == \"fast\"","matched":true,"multiplier":9}]}`}).Error)
+	traced := export(63, "date")[0].(map[string]any)
+	assert.Equal(t, "0.0002", traced["list_amount"])
+	assert.Equal(t, "5", traced["charge"])
+	require.NoError(t, model.DB.Model(&model.Option{}).Where(&model.Option{Key: "ModelPrice"}).Update("value", `{"legacy":0.75}`).Error)
+	recalibrated := export(62, "date_model")[1].(map[string]any)
+	assert.Equal(t, "0.75", recalibrated["list_amount"])
+	assert.Equal(t, "50", recalibrated["charge"])
+
+	// A single model and token name can still have multiple historical units.
+	for i, other := range []string{
+		fmt.Sprintf(`{"is_task":true,"task_sync":true,"expr_b64":"%s","usage_facts":{"images_up_to_1_5k":2,"images_above_1_5k":1,"input_images":5}}`, base64.StdEncoding.EncodeToString([]byte(`tier("x",u("images_up_to_1_5k")*1+u("images_above_1_5k")*2+u("input_images")*0.1)`))),
+		`{"is_task":true,"task_id":"media","usage_facts":{"tokens":100}}`,
+		`{"is_task":true,"task_id":"media","pre_consumed_quota":10,"actual_quota":4,"usage_facts":{"tokens":40}}`,
+		`{"is_task":true,"task_sync":true,"usage_facts":{"units":2.25}}`,
+		`{"is_task":true,"task_sync":true,"usage_facts":{"seconds":2,"tokens":1}}`,
+		`{"is_task":true,"task_id":"pending","usage_facts":{"tokens":99}}`,
+		`{"billing_unit":"request"}`,
+		`{"is_task":true,"task_sync":true,"usage_facts":{"characters":25}}`,
+		`{"is_task":true,"task_sync":true,"usage_facts":{"seconds":2.5}}`,
+		`{"admin_info":{"local_count_tokens":true}}`,
+		`{"is_task":true,"task_sync":true,"usage_facts":{"duration":12}}`,
+		`{"image_count":129}`,
+		`{"is_task":true,"task_sync":true,"usage_facts":{"seconds":3601}}`,
+	} {
+		l := model.Log{UserId: 64, CreatedAt: day + int64(i), Type: model.LogTypeConsume, ModelName: "media", Quota: 10, Other: other}
+		if i == 9 {
+			l.PromptTokens = 22
+		}
+		if i == 2 {
+			l.Type = model.LogTypeRefund
+			l.Quota = 6
+		}
+		require.NoError(t, model.LOG_DB.Create(&l).Error)
+	}
+	for _, dim := range []string{"date", "date_model", "date_token", "date_token_model"} {
+		rows := export(64, dim)
+		expected := map[string]any{"image": "3", "tokens": "40", "units": "2.25", "seconds": "2.5", "characters": "25", "request": "1", "": nil}
+		require.Len(t, rows, len(expected))
+		for _, v := range rows {
+			row := v.(map[string]any)
+			unit := row["billing_unit"].(string)
+			require.Contains(t, expected, unit)
+			assert.Equal(t, expected[unit], row["quantity"])
+			delete(expected, unit)
+			if unit == "" {
+				assert.EqualValues(t, 6, row["count"])
+				assert.Equal(t, "60", row["net"])
+			} else if unit == "tokens" {
+				assert.EqualValues(t, 1, row["count"])
+				assert.Equal(t, "4", row["net"])
+				assert.Equal(t, "6", row["refund"])
+			} else {
+				assert.EqualValues(t, 1, row["count"])
+				assert.Equal(t, "10", row["net"])
+			}
+		}
 	}
 }

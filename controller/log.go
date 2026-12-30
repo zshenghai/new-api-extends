@@ -134,6 +134,11 @@ func exportLogs(c *gin.Context, all bool) {
 	}
 	defer release()
 
+	if dimension, requested := c.GetQuery("usage_dimension"); requested && !all {
+		exportCustomerUsage(c, userId, dimension, filter)
+		return
+	}
+
 	c.Header("Content-Type", "application/x-ndjson; charset=utf-8")
 	c.Header("Cache-Control", "no-store")
 	c.Header("X-Accel-Buffering", "no")

@@ -43,12 +43,14 @@ type DatePickerProps = {
   selected: Date | undefined
   onSelect: (date: Date | undefined) => void
   placeholder?: string
+  maxDate?: Date
 }
 
 export function DatePicker({
   selected,
   onSelect,
   placeholder,
+  maxDate,
 }: DatePickerProps) {
   const { t, i18n } = useTranslation()
   const placeholderText = placeholder ?? t('Pick a date')
@@ -76,11 +78,12 @@ export function DatePicker({
         <Calendar
           mode='single'
           captionLayout='dropdown'
+          defaultMonth={selected}
           selected={selected}
           onSelect={onSelect}
           locale={calendarLocale}
           disabled={(date: Date) =>
-            date > new Date() || date < new Date('1900-01-01')
+            date > (maxDate ?? new Date()) || date < new Date('1900-01-01')
           }
         />
       </PopoverContent>

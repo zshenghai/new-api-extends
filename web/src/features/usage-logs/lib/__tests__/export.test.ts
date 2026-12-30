@@ -157,6 +157,12 @@ describe('usage log CSV export', () => {
     expect(row.at(-1)).toBe('充值 $5')
   })
 
+  test('protects formulas after whitespace and full-width formula prefixes', () => {
+    expect(toCsvLine(['  =1+1', '＠cmd', '\n+x', '-1.25'])).toBe(
+      `"'  =1+1","'＠cmd","'\n+x","-1.25"\r\n`
+    )
+  })
+
   test('cells are quoted and text that starts a formula stays text', () => {
     expect(
       toCsvLine(['=HYPERLINK("x")', '-12.5', '+cmd', 'a"b', 'two\nlines'])

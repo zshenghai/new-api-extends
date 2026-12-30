@@ -36,6 +36,7 @@ import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { UsageExportDialog } from './components/models/extend-usage-export-dialog'
 import { ModelsChartPreferences } from './components/models/models-chart-preferences'
 import { ModelsFilter } from './components/models/models-filter-dialog'
 import { OverviewDashboard } from './components/overview/overview-dashboard'
@@ -292,6 +293,7 @@ export function Dashboard() {
           onFilterChange={handleFilterChange}
           onReset={handleResetFilters}
         />
+        {userRole === ROLE.USER && <UsageExportDialog filters={modelFilters} />}
       </>
     ) : null
   const flowActions =
