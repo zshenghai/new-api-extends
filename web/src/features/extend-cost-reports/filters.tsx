@@ -2,16 +2,13 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { DatePicker } from '@/components/date-picker'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
-import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select'
+import { CompactDateTimeRangePicker } from '@/features/usage-logs/components/compact-date-time-range-picker'
 import { useStatus } from '@/hooks/use-status'
 import {
   beijingDay,
-  LOG_TIME_RANGE_PRESETS,
   resolveTimeRangePreset,
-  type LogTimeRangePreset,
 } from '@/lib/extend-time-range-presets'
 import { formatDateStr } from '@/lib/format'
 
@@ -44,7 +41,7 @@ export function CostFilters(props: {
       ),
     gcTime: 0,
   })
-  const [today] = useState(() => beijingDay(Date.now()))
+  const [today, setToday] = useState(() => beijingDay(Date.now()))
   const start = filter.start ? beijingDay(filter.start * 1000) : undefined
   const end = filter.end ? beijingDay(filter.end * 1000) : undefined
   const days = status?.log_max_range_days || 365
@@ -73,42 +70,19 @@ export function CostFilters(props: {
       className='flex min-w-0 flex-wrap items-center gap-2'
     >
       <span className='text-muted-foreground text-xs'>UTC+8</span>
-      <label>
-        <span className='sr-only'>{t('Start date')}</span>
-        <DatePicker
-          selected={start}
-          onSelect={(d) => dates(d, end)}
-          maxDate={today}
-        />
-      </label>
-      <label>
-        <span className='sr-only'>{t('End date')}</span>
-        <DatePicker
-          selected={end}
-          onSelect={(d) => dates(start, d)}
-          maxDate={today}
-        />
-      </label>
-      <NativeSelect
-        aria-label={t('Date Range')}
-        value=''
-        onChange={(e) => {
-          const range = resolveTimeRangePreset(
-            e.target.value as LogTimeRangePreset,
-            today
-          )
-          dates(range.start, range.end > today ? today : range.end)
+      <CompactDateTimeRangePicker
+        dateOnly
+        className='w-auto max-w-full'
+        start={start}
+        end={end}
+        onChange={({ start, end, preset }) => {
+          const now = beijingDay(Date.now())
+          setToday(now)
+          if (!preset) return dates(start, end)
+          const range = resolveTimeRangePreset(preset, now)
+          dates(range.start, range.end > now ? now : range.end)
         }}
-      >
-        <NativeSelectOption value='' disabled>
-          {t('Date Range')}
-        </NativeSelectOption>
-        {LOG_TIME_RANGE_PRESETS.map((p) => (
-          <NativeSelectOption key={p.value} value={p.value}>
-            {t(p.label)}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
+      />
       {selectors.map(({ kind, field, label }) => {
         if (kind === 'tokens' && !filter.user_id) return null
         const list = options.data?.[kind] ?? []

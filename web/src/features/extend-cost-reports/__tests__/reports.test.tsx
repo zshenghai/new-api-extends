@@ -6,7 +6,13 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -193,3 +199,19 @@ it.each(['running', 'failed'] as const)(
     expect(screen.queryByRole('button', { name: 'Export CSV' })).toBeNull()
   }
 )
+
+it('uses a single whole-day range picker with log shortcuts', async () => {
+  const user = userEvent.setup()
+  reports('done')
+  await user.click(
+    await screen.findByRole('button', { name: '2024-01-01 ~ 2024-01-01' })
+  )
+  expect(screen.getByRole('button', { name: 'Yesterday' })).toBeEnabled()
+  const end = screen.getByLabelText('End date')
+  expect(end).toHaveAttribute('type', 'date')
+  fireEvent.change(end, { target: { value: '2024-01-03' } })
+  await user.click(screen.getByRole('button', { name: 'Confirm' }))
+  expect(
+    await screen.findByRole('button', { name: '2024-01-01 ~ 2024-01-03' })
+  ).toBeEnabled()
+})

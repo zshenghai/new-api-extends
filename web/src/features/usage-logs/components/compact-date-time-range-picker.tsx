@@ -43,16 +43,13 @@ export type LogTimeRangeSelection = {
 
 interface CompactDateTimeRangePickerProps extends LogTimeRangeSelection {
   onChange: (range: LogTimeRangeSelection) => void
+  dateOnly?: boolean
   className?: string
-}
-
-function toInputValue(date?: Date): string {
-  return date ? dayjs(date).format('YYYY-MM-DDTHH:mm:ss') : ''
 }
 
 function fromInputValue(value: string): Date | undefined {
   if (!value) return undefined
-  const date = new Date(value)
+  const date = new Date(value.length === 10 ? `${value}T00:00:00` : value)
   return Number.isNaN(date.getTime()) ? undefined : date
 }
 
@@ -61,27 +58,35 @@ export function CompactDateTimeRangePicker({
   end,
   preset,
   onChange,
+  dateOnly = false,
   className,
 }: CompactDateTimeRangePickerProps) {
   const { t } = useTranslation()
+  const toInputValue = (date?: Date) =>
+    date
+      ? dayjs(date).format(dateOnly ? 'YYYY-MM-DD' : 'YYYY-MM-DDTHH:mm:ss')
+      : ''
+  const startLabel = dateOnly ? t('Start date') : t('Start Time')
+  const endLabel = dateOnly ? t('End date') : t('End Time')
   const [open, setOpen] = useState(false)
   const [draftStart, setDraftStart] = useState(toInputValue(start))
   const [draftEnd, setDraftEnd] = useState(toInputValue(end))
 
   const label = useMemo(() => {
     if (!start && !end) return t('Date Range')
-    const startText = start ? dayjs(start).format('YYYY-MM-DD HH:mm:ss') : '-'
-    const endText = end ? dayjs(end).format('YYYY-MM-DD HH:mm:ss') : '-'
+    const format = dateOnly ? 'YYYY-MM-DD' : 'YYYY-MM-DD HH:mm:ss'
+    const startText = start ? dayjs(start).format(format) : '-'
+    const endText = end ? dayjs(end).format(format) : '-'
     return `${startText} ~ ${endText}`
-  }, [end, start, t])
+  }, [dateOnly, end, start, t])
 
   const mobileLabel = useMemo(() => {
-    if (!start || !end) return label
+    if (dateOnly || !start || !end) return label
     if (dayjs(start).isSame(end, 'day')) {
       return `${dayjs(start).format('MM/DD HH:mm:ss')}–${dayjs(end).format('HH:mm:ss')}`
     }
     return label
-  }, [start, end, label])
+  }, [dateOnly, start, end, label])
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
@@ -137,14 +142,12 @@ export function CompactDateTimeRangePicker({
         <div className='space-y-3'>
           <div className='grid gap-2 sm:grid-cols-[1fr_auto_1fr] sm:items-end'>
             <div className='space-y-1.5'>
-              <div className='text-muted-foreground text-xs'>
-                {t('Start Time')}
-              </div>
+              <div className='text-muted-foreground text-xs'>{startLabel}</div>
               <Input
-                type='datetime-local'
+                type={dateOnly ? 'date' : 'datetime-local'}
                 step={1}
                 value={draftStart}
-                aria-label={t('Start Time')}
+                aria-label={startLabel}
                 onChange={(e) => setDraftStart(e.target.value)}
                 className='h-8 text-sm leading-5 tabular-nums'
               />
@@ -153,14 +156,12 @@ export function CompactDateTimeRangePicker({
               ~
             </span>
             <div className='space-y-1.5'>
-              <div className='text-muted-foreground text-xs'>
-                {t('End Time')}
-              </div>
+              <div className='text-muted-foreground text-xs'>{endLabel}</div>
               <Input
-                type='datetime-local'
+                type={dateOnly ? 'date' : 'datetime-local'}
                 step={1}
                 value={draftEnd}
-                aria-label={t('End Time')}
+                aria-label={endLabel}
                 onChange={(e) => setDraftEnd(e.target.value)}
                 className='h-8 text-sm leading-5 tabular-nums'
               />
