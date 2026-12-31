@@ -38,6 +38,9 @@ const logTypeSearchSchema = z
   .catch([])
 
 const usageLogsSearchSchema = z.object({
+  user_id: z.coerce.number().int().positive().optional(),
+  token_id: z.coerce.number().int().min(-1).optional(),
+  billing_model: z.string().max(512).optional(),
   page: z.number().optional().catch(1),
   pageSize: z.number().optional().catch(undefined),
   type: logTypeSearchSchema.optional(),

@@ -487,6 +487,9 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 // LogFilter holds usage-log search criteria. Personal queries scope the logs
 // by user ID before applying these filters.
 type LogFilter struct {
+	UserID            int
+	TokenID           int
+	BillingModel      string
 	Type              int
 	StartTimestamp    int64
 	EndTimestamp      int64
@@ -501,6 +504,20 @@ type LogFilter struct {
 
 func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	var err error
+	if f.UserID < 0 || f.TokenID < -1 || f.TokenID != 0 && f.UserID <= 0 {
+		return nil, common.NewMessage("Invalid parameters")
+	}
+	if f.UserID > 0 {
+		tx = tx.Where("logs.user_id = ?", f.UserID)
+	}
+	if f.TokenID > 0 {
+		tx = tx.Where("logs.token_id = ?", f.TokenID)
+	} else if f.TokenID == -1 {
+		tx = tx.Where("COALESCE(logs.token_id,0) <= 0")
+	}
+	if f.BillingModel != "" {
+		tx = filterCostBillingModel(tx, f.BillingModel)
+	}
 	if f.Type != LogTypeUnknown {
 		tx = tx.Where("logs.type = ?", f.Type)
 	}
@@ -700,6 +717,18 @@ type Stat struct {
 	Tpm   int `json:"tpm"`
 }
 
+func SumFilteredLogQuota(f LogFilter) (Stat, error) {
+	start, end := f.StartTimestamp, f.EndTimestamp
+	f.StartTimestamp, f.EndTimestamp = 0, 0
+	f.Type = LogTypeConsume
+	f.RequestId, f.UpstreamRequestId = "", ""
+	logs, err := f.apply(LOG_DB.Table("logs"))
+	if err != nil {
+		return Stat{}, err
+	}
+	return sumFilteredQuota(logs, start, end)
+}
+
 func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
 	logs, err := applyExplicitLogTextFilter(LOG_DB, "logs.username", username)
 	if err != nil {
@@ -721,6 +750,10 @@ func sumUsedQuota(logs *gorm.DB, startTimestamp, endTimestamp int64, modelName, 
 	if err != nil {
 		return stat, err
 	}
+	return sumFilteredQuota(logs, startTimestamp, endTimestamp)
+}
+
+func sumFilteredQuota(logs *gorm.DB, startTimestamp, endTimestamp int64) (stat Stat, err error) {
 	// Quota uses the requested time range. Rates use the same logs over the last minute.
 	logs = logs.Session(&gorm.Session{})
 	quotaQuery := logs.Select("COALESCE(sum(quota), 0) quota")

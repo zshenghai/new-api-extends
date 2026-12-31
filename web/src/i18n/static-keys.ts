@@ -19,6 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 // Static translation keys that don't get picked up by the t('...') regex.
 // These cover dynamic labels (e.g. constants, configs) that are passed into t at runtime.
 export const STATIC_I18N_KEYS = [
+  'View model ratios',
+  'Manage model ratios',
+  'View and export cost reports',
+  'Invalid model ratio parameters',
+  'Model ratios changed or a scheduled rule overlaps. Refresh and retry.',
+  'Model ratios are temporarily unavailable',
   'Generic / Gemini',
   'GPT',
   'Cache reads',

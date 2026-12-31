@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
+import { Link, useRouter } from '@tanstack/react-router'
 import type { Row } from '@tanstack/react-table'
 import {
   MoreHorizontal,
@@ -83,6 +84,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const { t } = useTranslation()
   const layout = useContext(ChannelRowActionsLayoutContext)
   const channel = row.original
+  const router = useRouter({ warn: false })
   const modelFetchable = useChannelModelFetchable(channel)
   const balanceQueryable = useChannelBalanceQueryable(channel)
   const { setOpen, setCurrentRow, upstream } = useChannels()
@@ -277,6 +279,18 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             </DropdownMenuItem>
           )}
 
+          {router && hasPermission(currentUser, 'model_ratios', 'read') && (
+            <DropdownMenuItem
+              render={
+                <Link
+                  to='/model-ratios'
+                  search={{ view: 'channel', channel_id: channel.id }}
+                />
+              }
+            >
+              {t('Purchase multiplier')}
+            </DropdownMenuItem>
+          )}
           {/* Test Connection */}
           <DropdownMenuItem onClick={handleTest}>
             {t('Test Connection')}

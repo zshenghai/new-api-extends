@@ -54,6 +54,7 @@ type RuleForm = z.infer<typeof ruleSchema>
 type Draft = Omit<SaleCommand, 'operation_id'>
 
 export function SaleDiscountPanel(props: {
+  group?: string
   userId?: number
   modelName?: string
   modelOptions?: string[]
@@ -62,7 +63,7 @@ export function SaleDiscountPanel(props: {
 }) {
   const { t } = useTranslation()
   const [selectedModel, setModel] = useState('')
-  const [selectedGroup, setGroup] = useState('vip')
+  const [selectedGroup, setGroup] = useState(props.group ?? 'vip')
   const model = props.modelName ?? selectedModel
   const scope = props.userId
     ? { user_id: props.userId, model }
@@ -93,7 +94,7 @@ export function SaleDiscountPanel(props: {
         />
       )}
       {models.isError && <ErrorState onRetry={() => void models.refetch()} />}
-      {!props.userId && (
+      {!props.userId && !props.group && (
         <Combobox
           aria-label={t('Group')}
           placeholder={t('Group')}
@@ -200,6 +201,7 @@ function SaleRuleEditor(props: {
       form.clearErrors()
       await Promise.all([
         client.invalidateQueries({ queryKey: ['sale-discounts'] }),
+        client.invalidateQueries({ queryKey: ['model-ratios'] }),
         client.invalidateQueries({ queryKey: ['pricing', 'personal'] }),
         client.invalidateQueries({ queryKey: ['token-auto-groups'] }),
       ])

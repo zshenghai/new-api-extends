@@ -102,16 +102,18 @@ type customerSaleModel struct {
 	LegacyRoutes     []customerSaleRoute `json:"legacy_routes,omitempty"`
 }
 
-func getCustomerSaleModels(c *gin.Context, id int) {
-	quotes, routes, err := model.PreviewCustomerSaleModels(c.Request.Context(), id, c.GetInt("role"), func(group string) []string {
-		groups := []string{group} // inherited route also works without a GroupRatio entry
-		for name := range service.GetUserUsableGroups(group) {
-			if name != group && name != "auto" && ratio_setting.ContainsGroupRatio(name) {
-				groups = append(groups, name)
-			}
+func saleCustomerGroups(group string) []string {
+	groups := []string{group} // inherited route also works without a GroupRatio entry
+	for name := range service.GetUserUsableGroups(group) {
+		if name != group && name != "auto" && ratio_setting.ContainsGroupRatio(name) {
+			groups = append(groups, name)
 		}
-		return groups
-	})
+	}
+	return groups
+}
+
+func getCustomerSaleModels(c *gin.Context, id int) {
+	quotes, routes, err := model.PreviewCustomerSaleModels(c.Request.Context(), id, c.GetInt("role"), saleCustomerGroups)
 	if err != nil {
 		salePricingError(c, err)
 		return

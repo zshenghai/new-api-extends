@@ -519,6 +519,9 @@ export interface TaskArtifactsResponse {
 // ============================================================================
 
 export interface GetLogsParams {
+  user_id?: number
+  token_id?: number
+  billing_model?: string
   p?: number
   page_size?: number
   type?: number

@@ -18,6 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { getRollingDateRange } from './time'
 
+// The calendar uses local Date objects for Beijing day labels.
+export function beijingDay(ms: number) {
+  const date = new Date(ms + 8 * 3600000)
+  return new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
+}
+
 const CALENDAR_TIME_RANGE_PRESETS = [
   { value: 'today', label: 'Today' },
   { value: 'yesterday', label: 'Yesterday' },

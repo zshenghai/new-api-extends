@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -73,6 +75,7 @@ func TestSalesPricingAcrossKeysAndRetry(t *testing.T) {
 	t.Setenv("LOG_SQL_DSN", "")
 	require.NoError(t, model.InitDB())
 	require.NoError(t, model.InitLogDB())
+	require.NoError(t, authz.Init(model.DB))
 	t.Cleanup(model.BindSalePricingDB())
 	service.InitHttpClient()
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"sale-model":100,"test-A":100,"test-B":100,"test-C":100,"test-policy":100,"test-ws":100,"test-stream":100}`))
@@ -193,6 +196,62 @@ func TestSalesPricingAcrossKeysAndRetry(t *testing.T) {
 	}
 	save(`{"operation_id":"group-68","group":"vip","model":"sale-model","action":"set","ratio":"0.68"}`)
 	call(legacy.Key, 68) // Legacy route before activation, with preconfiguration already saved.
+	const ratios = "/api/model-ratios"
+	personal := func() string {
+		rec := request(http.MethodGet, ratios+"/self?keyword=sale-model", customerSession.AccessToken, "")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.NotContains(t, rec.Body.String(), "group_ratio")
+		assert.NotContains(t, rec.Body.String(), "user_ratio")
+		assert.NotContains(t, rec.Body.String(), "uniform_ratio")
+		assert.NotContains(t, rec.Body.String(), "private-model")
+		return rec.Body.String()
+	}
+	assert.NotContains(t, personal(), `"ratio":`)
+	for _, path := range []string{"?view=group&group=vip", "/self?user_id=1", "/self/history?model_name=private-model", "/channel/history?channel_id=1&model_name=", "/options?kind=channels"} {
+		assert.Equal(t, http.StatusForbidden, request(http.MethodGet, ratios+path, customerSession.AccessToken, "").Code, path)
+	}
+	for _, path := range []string{"?view=users&model_name=sale-model", "?view=group&group=vip", "?view=user&user_id=" + strconv.Itoa(user.Id), "/options?kind=users", "?view=channels&model_name=sale-model", "?view=channel&channel_id=" + strconv.Itoa(private.Id), "/channel/history?channel_id=" + strconv.Itoa(private.Id) + "&model_name="} {
+		rec := request(http.MethodGet, ratios+path, adminSession.AccessToken, "")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		assert.NotContains(t, rec.Body.String(), admin.Username)
+		assert.NotContains(t, rec.Body.String(), "test-vendor-key")
+		if strings.Contains(path, "view=user") || strings.Contains(path, "view=group") {
+			assert.Contains(t, rec.Body.String(), `"ratio":0.68`)
+		}
+	}
+	assert.Equal(t, http.StatusForbidden, request(http.MethodGet, ratios+"?view=user&user_id="+strconv.Itoa(admin.Id), adminSession.AccessToken, "").Code)
+	assert.Equal(t, http.StatusForbidden, request(http.MethodPost, saleAPI, adminSession.AccessToken, fmt.Sprintf(`{"user_id":%d,"operation_id":"peer","model":"sale-model","ratio":"0.5","action":"set"}`, admin.Id)).Code)
+	assert.Equal(t, http.StatusForbidden, request(http.MethodPost, ratios+"/channel", customerSession.AccessToken, "{}").Code)
+	assert.Equal(t, http.StatusForbidden, request(http.MethodGet, ratios+"/self/history?model_name=sale-model&user_id="+strconv.Itoa(admin.Id), customerSession.AccessToken, "").Code)
+	read, write := authz.ModelRatiosRead, authz.ModelRatiosWrite
+	for _, canRead := range []bool{false, true} {
+		require.NoError(t, authz.SetUserPermissions(admin.Id, authz.PermissionsMap{read.Resource: {read.Action: canRead, write.Action: !canRead}}))
+		for _, path := range []string{saleAPI, ratios + "/channel"} {
+			assert.Equal(t, http.StatusForbidden, request(http.MethodPost, path, adminSession.AccessToken, "{}").Code)
+		}
+		for _, path := range []string{saleAPI, saleAPI + "/history?user_id=" + strconv.Itoa(user.Id), ratios + "/channel/history?channel_id=" + strconv.Itoa(private.Id) + "&model_name=", ratios + "/options?kind=channels"} {
+			rec := request(http.MethodGet, path, adminSession.AccessToken, "")
+			if canRead {
+				assert.Equal(t, http.StatusOK, rec.Code)
+			} else {
+				assert.Equal(t, http.StatusForbidden, rec.Code)
+			}
+		}
+	}
+	require.NoError(t, authz.ClearUserPermissions(admin.Id))
+	// A missing model must never turn a malformed request into a channel-wide change.
+	purchase := func(fields string, status int) string {
+		rec := request(http.MethodPost, ratios+"/channel", adminSession.AccessToken, fmt.Sprintf(`{"channel_id":%d,"operation_id":"purchase-1","action":"set","ratio":"0","expected_version":0%s}`, private.Id, fields))
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		return rec.Body.String()
+	}
+	purchase("", http.StatusBadRequest)
+	assert.Contains(t, purchase(`,"model_name":"","preview":true`, http.StatusOK), `"version":0`)
+	assert.Contains(t, purchase(`,"model_name":"","preview":false`, http.StatusOK), `"ratio":0`)
+	purchase(`,"model_name":"private-model"`, http.StatusConflict)
+	rec := request(http.MethodGet, ratios+"?view=channel&channel_id="+strconv.Itoa(private.Id), adminSession.AccessToken, "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, rec.Body.String(), `"uniform_ratio":0`)
 	assert.JSONEq(t, `{"success":true,"message":"","data":{"enabled":false,"models":[
 		{"model":"sale-model","available":true,"has_base_price":true,"legacy_routes":[{"group":"default","ratio":0.84},{"group":"old-route","ratio":0.68}]},
 		{"model":"test-A","available":true,"has_base_price":true,"legacy_routes":[{"group":"default","ratio":0.84}]},
@@ -228,6 +287,7 @@ func TestSalesPricingAcrossKeysAndRetry(t *testing.T) {
 	price := request(http.MethodGet, "/api/pricing?view=personal", customerSession.AccessToken, "")
 	require.Equal(t, http.StatusOK, price.Code, price.Body.String())
 	assert.Contains(t, price.Body.String(), `"sale-model":0.68`)
+	assert.Contains(t, personal(), `"ratio":0.68`)
 	assert.NotContains(t, request(http.MethodGet, "/api/pricing?view=personal", "", "").Body.String(), `"personal_quote"`)
 	assert.Equal(t, http.StatusForbidden, request(http.MethodGet, "/api/sale-discounts/history?user_id=1", customerSession.AccessToken, "").Code)
 	assert.Equal(t, http.StatusForbidden, request(http.MethodGet, "/api/sale-discounts?user_id="+fmt.Sprint(admin.Id), adminSession.AccessToken, "").Code)

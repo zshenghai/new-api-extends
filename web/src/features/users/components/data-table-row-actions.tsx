@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Link, useRouter } from '@tanstack/react-router'
 import type { Row } from '@tanstack/react-table'
 import {
   Pencil,
@@ -47,8 +48,8 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import type { AdminUserManageAction } from '@/features/auth/secure-verification'
-import { CustomerSaleDrawer } from '@/features/extend-sale-discounts/extend-customer-sale-prices'
 import { UserSubscriptionsDialog } from '@/features/subscriptions/components/dialogs/user-subscriptions-dialog'
+import { hasPermission } from '@/lib/admin-permissions'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { useAuthStore } from '@/stores/auth-store'
@@ -90,8 +91,9 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const [resetTwoFAOpen, setResetTwoFAOpen] = useState(false)
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false)
   const [subscriptionsDialogOpen, setSubscriptionsDialogOpen] = useState(false)
-  const [salesOpen, setSalesOpen] = useState(false)
-  const myRole = useAuthStore((state) => state.auth.user?.role ?? 0)
+  const me = useAuthStore((state) => state.auth.user)
+  const router = useRouter({ warn: false })
+  const myRole = me?.role ?? 0
 
   const handleEdit = () => {
     setCurrentRow(user)
@@ -279,16 +281,20 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           </DropdownMenuShortcut>
         </DropdownMenuItem>
 
-        {(myRole === USER_ROLE.ROOT || myRole > user.role) && (
-          <DropdownMenuItem
-            onSelect={(event) => {
-              event.preventDefault()
-              setSalesOpen(true)
-            }}
-          >
-            {t('Customer special price')}
-          </DropdownMenuItem>
-        )}
+        {router &&
+          hasPermission(me, 'model_ratios', 'read') &&
+          (myRole === USER_ROLE.ROOT || myRole > user.role) && (
+            <DropdownMenuItem
+              render={
+                <Link
+                  to='/model-ratios'
+                  search={{ view: 'user', user_id: user.id }}
+                />
+              }
+            >
+              {t('Customer special price')}
+            </DropdownMenuItem>
+          )}
         <DropdownMenuSeparator />
 
         <DropdownMenuItem
@@ -353,12 +359,6 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         )}
         confirmText={t('Reset 2FA')}
         handleConfirm={handleResetTwoFA}
-      />
-
-      <CustomerSaleDrawer
-        open={salesOpen}
-        onOpenChange={setSalesOpen}
-        user={user}
       />
 
       <UserBindingDialog

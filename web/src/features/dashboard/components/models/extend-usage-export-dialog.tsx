@@ -29,16 +29,13 @@ import { getDefaultDays } from '@/features/dashboard/lib'
 import { exportUsage } from '@/features/dashboard/lib/extend-usage-export'
 import type { DashboardFilters } from '@/features/dashboard/types'
 import { useStatus } from '@/hooks/use-status'
-import { resolveTimeRangePreset } from '@/lib/extend-time-range-presets'
+import {
+  beijingDay,
+  resolveTimeRangePreset,
+} from '@/lib/extend-time-range-presets'
 import { formatDateStr } from '@/lib/format'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 import { computeTimeRange } from '@/lib/time'
-
-// The calendar uses local Date objects for Beijing day labels.
-function beijingDay(ms: number) {
-  const date = new Date(ms + 8 * 3600000)
-  return new Date(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
-}
 
 export function UsageExportDialog({ filters }: { filters: DashboardFilters }) {
   const { t } = useTranslation()

@@ -154,6 +154,8 @@ func TestSetUserPermissionsStoresOnlyOverrides(t *testing.T) {
 			ActionSensitiveWrite: true,
 			ActionSecretView:     false,
 		},
+		"model_ratios": {ActionRead: true, ActionWrite: true},
+		"cost_reports": {ActionRead: true},
 		ResourceTaskPlugin: {
 			ActionBind: false,
 		},
@@ -186,6 +188,8 @@ func TestSetUserPermissionsStoresOnlyOverrides(t *testing.T) {
 			ActionSensitiveWrite: false,
 			ActionSecretView:     false,
 		},
+		"model_ratios": {ActionRead: true, ActionWrite: true},
+		"cost_reports": {ActionRead: true},
 		ResourceTaskPlugin: {
 			ActionBind: false,
 		},
