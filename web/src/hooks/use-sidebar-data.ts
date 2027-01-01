@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   Activity,
+  Calculator,
+  Percent,
   Box,
   ClipboardList,
   CreditCard,
@@ -41,7 +43,9 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarBadges, SidebarData } from '@/components/layout/types'
+import { hasPermission } from '@/lib/admin-permissions'
 import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 /**
  * Root navigation groups for the application sidebar.
@@ -51,6 +55,8 @@ import { ROLE } from '@/lib/roles'
  */
 export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
   const { t } = useTranslation()
+  const user = useAuthStore((s) => s.auth.user)
+  const admin = Boolean(user && user.role >= ROLE.ADMIN)
 
   return {
     navGroups: [
@@ -89,6 +95,27 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             url: '/keys',
             icon: Key,
           },
+          ...(user &&
+          (!admin ||
+            hasPermission(user, 'model_ratios', 'read') ||
+            hasPermission(user, 'purchase_ratios', 'read'))
+            ? [
+                {
+                  title: t('Model Ratios'),
+                  url: '/model-ratios',
+                  icon: Percent,
+                },
+              ]
+            : []),
+          ...(admin && hasPermission(user, 'cost_reports', 'read')
+            ? [
+                {
+                  title: t('Cost Reports'),
+                  url: '/cost-reports',
+                  icon: Calculator,
+                },
+              ]
+            : []),
           {
             title: t('Usage Logs'),
             url: '/usage-logs/common',

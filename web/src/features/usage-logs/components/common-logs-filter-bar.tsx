@@ -226,6 +226,9 @@ export function CommonLogsFilterBar<TData>(
         params: { section: 'common' },
         search: {
           ...filterParams,
+          user_id: isAdmin ? searchParams.user_id : undefined,
+          token_id: isAdmin ? searchParams.token_id : undefined,
+          billing_model: isAdmin ? searchParams.billing_model : undefined,
           type: [logType],
           page: 1,
           pageSize: searchParams.pageSize,
@@ -234,7 +237,7 @@ export function CommonLogsFilterBar<TData>(
       queryClient.invalidateQueries({ queryKey: ['logs'] })
       queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
     },
-    [filters, logType, navigate, queryClient, searchParams.pageSize]
+    [filters, logType, navigate, queryClient, searchParams, isAdmin]
   )
 
   const handleReset = useCallback(() => {
@@ -532,7 +535,12 @@ export function CommonLogsFilterBar<TData>(
       }
       hasAdvancedActiveFilters={hasExpandedFilters}
       advancedFilterCount={expandedFilterCount}
-      hasActiveFilters={hasAdditionalFilters || filters.timePreset !== 'today'}
+      hasActiveFilters={
+        hasAdditionalFilters ||
+        filters.timePreset !== 'today' ||
+        !!searchParams.user_id ||
+        !!searchParams.billing_model
+      }
       onSearch={() => handleApply()}
       searchLoading={fetchingLogs > 0}
       onReset={handleReset}

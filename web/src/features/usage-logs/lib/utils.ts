@@ -165,6 +165,15 @@ export function buildApiParams(config: {
     ...(searchParams.model ? { model_name: String(searchParams.model) } : {}),
     ...(searchParams.token ? { token_name: String(searchParams.token) } : {}),
     ...(searchParams.group ? { group: String(searchParams.group) } : {}),
+    ...(isAdmin && searchParams.user_id
+      ? { user_id: Number(searchParams.user_id) }
+      : {}),
+    ...(isAdmin && searchParams.user_id && searchParams.token_id
+      ? { token_id: Number(searchParams.token_id) }
+      : {}),
+    ...(isAdmin && searchParams.billing_model
+      ? { billing_model: String(searchParams.billing_model) }
+      : {}),
     ...(isAdmin && searchParams.channel
       ? { channel: Number(searchParams.channel) || 0 }
       : {}),

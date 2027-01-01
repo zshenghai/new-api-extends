@@ -341,6 +341,7 @@ func migrateDB() error {
 	}
 
 	err := DB.AutoMigrate(
+		&ChannelCostRatio{}, &ChannelCostAudit{}, &CostReport{}, &CostReportGroup{},
 		&Channel{},
 		&Token{},
 		&User{},

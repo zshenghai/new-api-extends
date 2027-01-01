@@ -84,6 +84,25 @@ export function CommonLogsStats() {
 
   return (
     <div className='flex flex-wrap items-center gap-2'>
+      {isAdmin &&
+        (params.user_id || params.billing_model || params.token_id) && (
+          <div className='text-muted-foreground basis-full text-xs'>
+            {[
+              params.user_id && `${t('User ID')} #${params.user_id}`,
+              params.token_id === -1
+                ? t('Unassigned')
+                : params.token_id && `${t('Token')} #${params.token_id}`,
+              params.billing_model,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+            <p>
+              {t(
+                'Recorded model or date may differ from the billing model or submission date.'
+              )}
+            </p>
+          </div>
+        )}
       <StatBadge
         label={t('Usage')}
         value={sensitiveVisible ? formatLogQuota(stats?.quota || 0) : '••••'}

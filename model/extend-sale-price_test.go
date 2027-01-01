@@ -287,4 +287,27 @@ func TestSalePriceRulesAndHistory(t *testing.T) {
 	changes, _, _, err = ListSaleChanges(ctx, joined.Id, common.RoleAdminUser, "tie", 0, 0, 0, 10)
 	require.NoError(t, err)
 	assert.Len(t, changes, 1)
+
+	// The test cursor has advanced into the future. A personal history must still
+	// stop at database time, exclude other users, and close on deactivation.
+	history, err := PersonalRatioHistory(ctx, buyer.Id, modelName)
+	require.NoError(t, err)
+	require.Empty(t, history)
+	for _, id := range []int{buyer.Id, specialUser.Id} {
+		require.NoError(t, db.Create(&ForkSalePrice{
+			RecordKind: salePriceChange, RecordKey: saleKey("past", id), ScopeKey: new(saleKey(salePriceChange, id, modelName)),
+			UserID: &id, OriginModelName: new(modelName), RatioScaled: new(int64(300_000_000_000)), EffectiveAt: new(now - 60),
+			SourceID: &discount.ID, PolicyID: &policy.ID, Boundary: new("opening"),
+		}).Error)
+	}
+	require.NoError(t, db.Create(&ForkSalePrice{
+		RecordKind: saleActivation, RecordKey: saleKey("past-disable"), Action: new("disable"),
+		OperationID: new("past-disable"), EffectiveAt: new(now - 30),
+	}).Error)
+	history, err = PersonalRatioHistory(ctx, buyer.Id, modelName)
+	require.NoError(t, err)
+	require.Equal(t, []ModelRatio{{ModelName: modelName, Ratio: new(0.3), EffectiveAt: now - 60, EndsAt: now - 30}}, history)
+	page := ModelRatioPage{Enabled: true, Items: []ModelRatio{{ModelName: modelName, Ratio: new(0.3), EffectiveAt: now - 120}}}
+	require.NoError(t, page.applySaleStarts(db, buyer.Id, now-40))
+	assert.Equal(t, now-60, page.Items[0].EffectiveAt)
 }

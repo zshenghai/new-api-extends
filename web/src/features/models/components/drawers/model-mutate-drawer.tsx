@@ -18,8 +18,9 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRouter } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -63,13 +64,14 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
-import { SaleDiscountPanel } from '@/features/extend-sale-discounts/extend-sale-discount-panel'
 import { ModelPricingPanel } from '@/features/model-pricing/model-pricing-panel'
+import { hasPermission } from '@/lib/admin-permissions'
 import {
   requireServerSuccess,
   createServerError,
   getServerErrorMessage,
 } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { createModel, updateModel, getModel, getVendors } from '../../api'
 import { getNameRuleOptions, ENDPOINT_TEMPLATES } from '../../constants'
@@ -84,12 +86,28 @@ import {
 import type { Model } from '../../types'
 import { ModelConnections } from '../model-connections'
 
-export function ModelMutateDrawer(props: {
+type DrawerProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   currentRow?: Model | null
   initialSection?: 'metadata' | 'pricing'
-}) {
+}
+
+export function ModelMutateDrawer(props: DrawerProps) {
+  return (
+    <ModelEditor
+      key={JSON.stringify([
+        props.open,
+        props.initialSection,
+        props.currentRow?.id,
+        props.currentRow?.model_name,
+      ])}
+      {...props}
+    />
+  )
+}
+
+function ModelEditor(props: DrawerProps) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [createdModel, setCreatedModel] = useState<{
@@ -126,9 +144,11 @@ export function ModelMutateDrawer(props: {
     enabled: props.open,
   })
   const vendors = vendorsQuery.data?.data?.items ?? []
-  const selectedVendor = vendors.find(
-    (vendor) => vendor.id === form.watch('vendor_id')
-  )
+  const [vendorId, modelName] = useWatch({
+    control: form.control,
+    name: ['vendor_id', 'model_name'],
+  })
+  const selectedVendor = vendors.find((vendor) => vendor.id === vendorId)
   const modelQuery = useQuery({
     queryKey: modelsQueryKeys.detail(currentRow?.id ?? 0),
     queryFn: async () => {
@@ -145,26 +165,6 @@ export function ModelMutateDrawer(props: {
 
   useEffect(() => {
     if (!props.open) return
-    setSection(props.initialSection ?? 'metadata')
-    setPricingVisited(props.initialSection === 'pricing')
-    setPricingName('')
-    setPricingDirty(false)
-    setPendingPricingName(null)
-    setCloseConfirm(false)
-  }, [
-    props.open,
-    props.initialSection,
-    props.currentRow?.id,
-    props.currentRow?.model_name,
-  ])
-
-  useEffect(() => {
-    if (!props.open) {
-      form.reset(MODEL_FORM_DEFAULT_VALUES)
-      setCreatedModel(null)
-      loadedKey.current = ''
-      return
-    }
     const key = currentRow?.id
       ? `metadata:${currentRow.id}`
       : `channel:${currentRow?.model_name ?? ''}`
@@ -233,6 +233,14 @@ export function ModelMutateDrawer(props: {
     }
   }
   const metadataDirty = form.formState.isDirty
+  const router = useRouter({ warn: false })
+  const canReadRatios = useAuthStore(({ auth }) =>
+    hasPermission(auth.user, 'model_ratios', 'read')
+  )
+  const saleModel =
+    savedModel?.name_rule === 0
+      ? savedModel.model_name
+      : pricingName || savedModel?.matched_models?.[0]
   const close = (open: boolean) => {
     if (!open && isSubmitting) return
     if (!open && (metadataDirty || pricingDirty)) {
@@ -280,13 +288,24 @@ export function ModelMutateDrawer(props: {
               >
                 {t('Pricing')}
               </TabsTrigger>
-              <TabsTrigger
-                value='sales'
-                disabled={!hasModelName}
-                className='h-auto min-w-0 whitespace-normal'
-              >
-                {t('Sales discount')}
-              </TabsTrigger>
+              {router && canReadRatios && (
+                <Button
+                  type='button'
+                  variant='ghost'
+                  disabled={
+                    !saleModel || metadataDirty || pricingDirty || isSubmitting
+                  }
+                  onClick={() =>
+                    void router.navigate({
+                      to: '/model-ratios',
+                      search: { view: 'users', model_name: saleModel },
+                    })
+                  }
+                  className='h-auto min-w-0 whitespace-normal'
+                >
+                  {t('Sales discount')}
+                </Button>
+              )}
               <TabsTrigger
                 value='connections'
                 disabled={!hasModelName}
@@ -335,8 +354,7 @@ export function ModelMutateDrawer(props: {
                             <FormDescription>
                               {t('The unique identifier for this model')}
                               {isEditing &&
-                                form.watch('model_name') !==
-                                  currentRow?.model_name && (
+                                modelName !== currentRow?.model_name && (
                                   <span className='text-warning mt-1 block'>
                                     {t(
                                       'Renaming metadata does not rename channel models or move pricing. Existing prices stay with the original model name.'
@@ -679,15 +697,6 @@ export function ModelMutateDrawer(props: {
                 />
               )}
             </div>
-          )}
-          {props.open && section === 'sales' && savedModel && (
-            <SaleDiscountPanel
-              key={savedModel.model_name}
-              modelName={
-                savedModel.name_rule === 0 ? savedModel.model_name : undefined
-              }
-              modelOptions={savedModel.matched_models}
-            />
           )}
           {props.open && section === 'connections' && savedModel && (
             <ModelConnections model={savedModel} />

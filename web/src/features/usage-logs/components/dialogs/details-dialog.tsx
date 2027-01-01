@@ -97,6 +97,7 @@ import {
   isTimingLogType,
 } from '../../lib/utils'
 import { USAGE_BILLING_PATH, type LogOtherData } from '../../types'
+import { RelatedSettlement } from '../extend-related-settlement'
 import { ResponseModelDetails } from '../model-badge'
 import { PluginAuthorLink } from '../plugin-author-link'
 import {
@@ -937,6 +938,18 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           </DetailSection>
         )}
+
+        {props.isAdmin &&
+          (isConsume || isRefund) &&
+          other?.is_task &&
+          other.task_id &&
+          props.log.request_id && (
+            <RelatedSettlement
+              user={props.log.user_id}
+              task={other.task_id}
+              request={props.log.request_id}
+            />
+          )}
 
         {/* Refund details (type=6) */}
         {isRefund && other && (other.task_id || other.reason) && (

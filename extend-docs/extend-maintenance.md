@@ -11,7 +11,7 @@
 | 任务插件 | 内置件在 `plugins/tasks/`。自定义件在 `extend-plugin/<key>/`，先看 `extend-plugin/README.md`，再看目标插件说明。公开、派工或对外交付前核对[插件公开与脱敏](#插件公开与脱敏)。实现、修改或评审前读[插件契约](../pluginkit/v1.md)。 |
 | 定价、对账、报表 | 触及计费先完整读[计费规则](../.agents/rules/billing.md)。按需看[销售定价](extend-roadmap.md#销售定价与待验事项)或[日报设计](extend-reports.md)。本地导出先读 `extend-tools/cost/README.md`。 |
 | 查单、运维、部署 | 先定对象、时段与证据来源。涉及节点或发布时看[部署检查单](extend-deployment.md)。用当次只读证据确认生效状态。 |
-| Orca 助手 | [选角色和派活](extend-orca.md)、[选择执行方式](extend-orca.md#选择执行方式)、[GPT 审批](extend-orca.md#gpt-审批)、[额度不足](extend-orca.md#额度不足或调用失败)。 |
+| Orca 助手 | [选角色和派活](extend-orca.md)、[选择执行方式](extend-orca.md#选择执行方式)、[任务分级与验证](extend-orca-flow.md)、[GPT 审批](extend-orca.md#gpt-审批)、[额度不足](extend-orca.md#额度不足或调用失败)。 |
 
 **命名与边界**
 

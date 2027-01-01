@@ -27,6 +27,8 @@ import { Route as errors404RouteImport } from './routes/(errors)/404'
 import { Route as errors500RouteImport } from './routes/(errors)/500'
 import { Route as errors503RouteImport } from './routes/(errors)/503'
 import { Route as AuthenticatedChat2linkRouteImport } from './routes/_authenticated/chat2link'
+import { Route as AuthenticatedCostReportsRouteImport } from './routes/_authenticated/cost-reports'
+import { Route as AuthenticatedModelRatiosRouteImport } from './routes/_authenticated/model-ratios'
 import { Route as AuthenticatedSystemSettingsRouteRouteImport } from './routes/_authenticated/system-settings/route'
 import { Route as AboutIndexRouteImport } from './routes/about/index'
 import { Route as OauthProviderRouteImport } from './routes/oauth/$provider'
@@ -163,6 +165,18 @@ const AuthenticatedChat2linkRoute = AuthenticatedChat2linkRouteImport.update({
   path: '/chat2link',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedCostReportsRoute =
+  AuthenticatedCostReportsRouteImport.update({
+    id: '/cost-reports',
+    path: '/cost-reports',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedModelRatiosRoute =
+  AuthenticatedModelRatiosRouteImport.update({
+    id: '/model-ratios',
+    path: '/model-ratios',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedSystemSettingsRouteRoute =
   AuthenticatedSystemSettingsRouteRouteImport.update({
     id: '/system-settings',
@@ -454,6 +468,8 @@ export interface FileRoutesByFullPath {
   '/500': typeof errors500Route
   '/503': typeof errors503Route
   '/chat2link': typeof AuthenticatedChat2linkRoute
+  '/cost-reports': typeof AuthenticatedCostReportsRoute
+  '/model-ratios': typeof AuthenticatedModelRatiosRoute
   '/oauth/$provider': typeof OauthProviderRoute
   '/about/': typeof AboutIndexRoute
   '/pricing/': typeof PricingIndexRoute
@@ -518,6 +534,8 @@ export interface FileRoutesByTo {
   '/500': typeof errors500Route
   '/503': typeof errors503Route
   '/chat2link': typeof AuthenticatedChat2linkRoute
+  '/cost-reports': typeof AuthenticatedCostReportsRoute
+  '/model-ratios': typeof AuthenticatedModelRatiosRoute
   '/oauth/$provider': typeof OauthProviderRoute
   '/about': typeof AboutIndexRoute
   '/pricing': typeof PricingIndexRoute
@@ -586,6 +604,8 @@ export interface FileRoutesById {
   '/(errors)/500': typeof errors500Route
   '/(errors)/503': typeof errors503Route
   '/_authenticated/chat2link': typeof AuthenticatedChat2linkRoute
+  '/_authenticated/cost-reports': typeof AuthenticatedCostReportsRoute
+  '/_authenticated/model-ratios': typeof AuthenticatedModelRatiosRoute
   '/oauth/$provider': typeof OauthProviderRoute
   '/about/': typeof AboutIndexRoute
   '/pricing/': typeof PricingIndexRoute
@@ -653,6 +673,8 @@ export interface FileRouteTypes {
     | '/500'
     | '/503'
     | '/chat2link'
+    | '/cost-reports'
+    | '/model-ratios'
     | '/oauth/$provider'
     | '/about/'
     | '/pricing/'
@@ -717,6 +739,8 @@ export interface FileRouteTypes {
     | '/500'
     | '/503'
     | '/chat2link'
+    | '/cost-reports'
+    | '/model-ratios'
     | '/oauth/$provider'
     | '/about'
     | '/pricing'
@@ -784,6 +808,8 @@ export interface FileRouteTypes {
     | '/(errors)/500'
     | '/(errors)/503'
     | '/_authenticated/chat2link'
+    | '/_authenticated/cost-reports'
+    | '/_authenticated/model-ratios'
     | '/oauth/$provider'
     | '/about/'
     | '/pricing/'
@@ -977,6 +1003,20 @@ declare module '@tanstack/react-router' {
       path: '/chat2link'
       fullPath: '/chat2link'
       preLoaderRoute: typeof AuthenticatedChat2linkRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/cost-reports': {
+      id: '/_authenticated/cost-reports'
+      path: '/cost-reports'
+      fullPath: '/cost-reports'
+      preLoaderRoute: typeof AuthenticatedCostReportsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/model-ratios': {
+      id: '/_authenticated/model-ratios'
+      path: '/model-ratios'
+      fullPath: '/model-ratios'
+      preLoaderRoute: typeof AuthenticatedModelRatiosRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/system-settings': {
@@ -1403,6 +1443,8 @@ const AuthenticatedSystemSettingsRouteRouteWithChildren =
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedSystemSettingsRouteRoute: typeof AuthenticatedSystemSettingsRouteRouteWithChildren
   AuthenticatedChat2linkRoute: typeof AuthenticatedChat2linkRoute
+  AuthenticatedCostReportsRoute: typeof AuthenticatedCostReportsRoute
+  AuthenticatedModelRatiosRoute: typeof AuthenticatedModelRatiosRoute
   AuthenticatedChatChatIdRoute: typeof AuthenticatedChatChatIdRoute
   AuthenticatedDashboardSectionRoute: typeof AuthenticatedDashboardSectionRoute
   AuthenticatedErrorsErrorRoute: typeof AuthenticatedErrorsErrorRoute
@@ -1431,6 +1473,8 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSystemSettingsRouteRoute:
     AuthenticatedSystemSettingsRouteRouteWithChildren,
   AuthenticatedChat2linkRoute: AuthenticatedChat2linkRoute,
+  AuthenticatedCostReportsRoute: AuthenticatedCostReportsRoute,
+  AuthenticatedModelRatiosRoute: AuthenticatedModelRatiosRoute,
   AuthenticatedChatChatIdRoute: AuthenticatedChatChatIdRoute,
   AuthenticatedDashboardSectionRoute: AuthenticatedDashboardSectionRoute,
   AuthenticatedErrorsErrorRoute: AuthenticatedErrorsErrorRoute,
