@@ -34,6 +34,7 @@ export type CostRow = {
   count: number
   fallback: number
   warnings: number
+  incomplete?: number
   input: number | null
   output: number | null
   cache_read: number | null
@@ -46,7 +47,7 @@ export type CostRow = {
   margin: string
 }
 export type Options = Record<
-  'channels' | 'users' | 'models' | 'tokens',
+  'models' | 'tokens',
   { id: number; name: string }[]
 >
 type Response<T> = { success: boolean; message: string; data: T }

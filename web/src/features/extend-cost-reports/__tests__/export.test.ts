@@ -148,3 +148,35 @@ it('does not save a partial download when a page is truncated', async () => {
   ).rejects.toThrow('Cost report unavailable')
   expect(fileUrl).not.toHaveBeenCalled()
 })
+
+it.each([true, false])(
+  'checks complete multi-page export and cancellation %s',
+  async (byToken) => {
+    const abort = new AbortController()
+    const get = vi.spyOn(api, 'get').mockImplementation(async (_, config) => {
+      const page = (config?.params as { page?: number } | undefined)?.page ?? 1
+      const items = Array.from({ length: page === 13 ? 13 : 1000 }, (_, i) => ({
+        ...row,
+        model: `m${(page - 1) * 1000 + i}`,
+      }))
+      if (page === 2 && get.mock.calls.length === 2) abort.abort()
+      return { data: { success: true, data: { total: 12013, items } } }
+    })
+    await exportCosts(job, byToken, abort.signal, t)
+    expect(fileUrl).not.toHaveBeenCalled()
+    await exportCosts(job, byToken, new AbortController().signal, t)
+    const lines = (await fileUrl.mock.calls[0][0].text())
+      .trimEnd()
+      .split('\r\n')
+    expect(lines).toHaveLength(12014)
+    expect(
+      lines
+        .slice(1)
+        .every(
+          (line, i) =>
+            line.includes(`"m${i}"`) &&
+            line.split('","').length === (byToken ? 24 : 22)
+        )
+    ).toBe(true)
+  }
+)

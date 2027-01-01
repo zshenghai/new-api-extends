@@ -3,11 +3,12 @@ package model
 // A private report has one durable cursor. Advancing it and updating all of
 // the segment's groups in one transaction fences stale or duplicate runners.
 type CostReport struct {
-	ID        string `gorm:"primaryKey;size:40"`
-	OwnerID   int    `gorm:"not null;index:idx_cost_owner,priority:1"`
-	CreatedAt int64  `gorm:"index:idx_cost_owner,priority:2;autoCreateTime:false"`
-	ExpiresAt int64  `gorm:"index"`
-	Status    string `gorm:"size:16;index"`
+	ID        string  `gorm:"primaryKey;size:40"`
+	ActiveKey *string `gorm:"size:64;uniqueIndex"`
+	OwnerID   int     `gorm:"not null;index:idx_cost_owner,priority:1"`
+	CreatedAt int64   `gorm:"index:idx_cost_owner,priority:2;autoCreateTime:false"`
+	ExpiresAt int64   `gorm:"index"`
+	Status    string  `gorm:"size:16;index"`
 	Segments  int
 	Filter    []byte
 	Snapshot  []byte

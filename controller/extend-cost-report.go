@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"strconv"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func costError(c *gin.Context) { common.ApiErrorT(c, "Cost report unavailable") }
@@ -59,7 +61,7 @@ func RetryCostReport(c *gin.Context) {
 		costError(c)
 		return
 	}
-	res := model.DB.Model(&job).Where("status = ?", "failed").Update("status", "running")
+	res := model.DB.Model(&job).Where("status = ? AND expires_at > ?", "failed", common.GetTimestamp()).Updates(map[string]any{"status": "running", "active_key": costActiveKey(job.OwnerID, job.Filter)})
 	if res.Error != nil || res.RowsAffected != 1 {
 		costError(c)
 		return
@@ -101,6 +103,11 @@ func validCostFilter(ctx context.Context, f costFilter) bool {
 	return model.LOG_DB.WithContext(ctx).Model(&model.Log{}).Where("user_id = ? AND token_id = ?", f.UserID, f.TokenID).Limit(1).Pluck("token_id", &id).Error == nil && len(id) > 0
 }
 
+var quickReports = make(chan struct{}, 2)
+
+func costActiveKey(owner int, filter []byte) string {
+	return hex.EncodeToString(common.Sha256Raw(append([]byte(strconv.Itoa(owner)+"|"), filter...)))
+}
 func CreateCostReport(c *gin.Context) {
 	ctx := c.Request.Context()
 	var f costFilter
@@ -126,8 +133,37 @@ func CreateCostReport(c *gin.Context) {
 		return
 	}
 	job.Filter, err = common.Marshal(f)
-	if err != nil || model.DB.WithContext(ctx).Create(&job).Error != nil {
+	if err != nil {
 		costError(c)
+		return
+	}
+	key := costActiveKey(job.OwnerID, job.Filter)
+	job.ActiveKey = &key
+	db := model.DB.WithContext(ctx)
+	if err := db.Where("active_key = ? AND expires_at <= ?", key, now).Model(&model.CostReport{}).Update("active_key", nil).Error; err != nil {
+		costError(c)
+		return
+	}
+	insert := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&job)
+	if insert.Error != nil {
+		costError(c)
+		return
+	}
+	if insert.RowsAffected == 0 {
+		var existing model.CostReport
+		if db.Where("active_key = ? AND owner_id = ? AND expires_at > ? AND status = ?", key, job.OwnerID, now, "running").Take(&existing).Error != nil {
+			costError(c)
+			return
+		}
+		sendReport(c, &existing)
+		return
+	}
+	select {
+	case quickReports <- struct{}{}:
+		defer func() { <-quickReports }()
+	default:
+		wakeCostRunner()
+		sendReport(c, &job)
 		return
 	}
 	// One short attempt; larger windows and timed-out segments continue off the request path.
@@ -145,7 +181,7 @@ func costValues(s *costSnapshot, r costRow) gin.H {
 	if !r.Actual.IsZero() {
 		margin = profit.Mul(decimal.NewFromInt(100)).DivRound(r.Actual, 6).String()
 	}
-	return gin.H{"date": r.Date, "channel_id": r.ChannelID, "channel_name": r.ChannelName, "user_id": r.UserID, "username": r.Username, "model": r.Model, "token_id": r.TokenID, "token_name": r.TokenName, "ratio": r.Ratio, "billing_unit": r.BillingUnit, "effective_at": r.EffectiveAt, "ends_at": r.EndsAt, "count": r.Count, "fallback": r.Fallback, "warnings": r.Warnings, "input": r.Input, "output": r.Output, "cache_read": r.CacheRead, "cache_write": r.CacheWrite, "quantity": r.Quantity, "list": s.Amount(r.List), "actual": s.Amount(r.Actual), "cost": s.Amount(r.Cost), "profit": s.Amount(profit), "margin": margin}
+	return gin.H{"date": r.Date, "channel_id": r.ChannelID, "channel_name": r.ChannelName, "user_id": r.UserID, "username": r.Username, "model": r.Model, "token_id": r.TokenID, "token_name": r.TokenName, "ratio": r.Ratio, "billing_unit": r.BillingUnit, "effective_at": r.EffectiveAt, "ends_at": r.EndsAt, "count": r.Count, "fallback": r.Fallback, "warnings": r.Warnings, "incomplete": r.Incomplete, "input": r.Input, "output": r.Output, "cache_read": r.CacheRead, "cache_write": r.CacheWrite, "quantity": r.Quantity, "list": s.Amount(r.List), "actual": s.Amount(r.Actual), "cost": s.Amount(r.Cost), "profit": s.Amount(profit), "margin": margin}
 }
 
 func CostReportRows(c *gin.Context) {
@@ -162,6 +198,10 @@ func CostReportRows(c *gin.Context) {
 		return
 	}
 	dim := c.Query("dimension")
+	if sum.Incomplete > 0 && (dim == "csv" || dim == "token_csv") {
+		costError(c)
+		return
+	}
 	switch dim {
 	case "channel", "user", "model":
 		if c.Query("daily") == "true" {
@@ -212,12 +252,21 @@ func CostReportOptions(c *gin.Context) {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
-	channels, users, models, tokens := []option{}, []option{}, []option{}, []option{}
+	models, tokens := []option{}, []option{}
 	ctx := c.Request.Context()
 	db := model.DB.WithContext(ctx).Unscoped()
-	if db.Session(&gorm.Session{}).Model(&model.Channel{}).Select("id,name").Order("id").Find(&channels).Error != nil ||
-		db.Session(&gorm.Session{}).Model(&model.User{}).Select("id, username AS name").Order("id").Find(&users).Error != nil {
-		costError(c)
+	if kind := c.Query("kind"); kind != "" {
+		q, ok := ratioQuery(c)
+		if !ok {
+			return
+		}
+		q.View = kind
+		items, total, err := q.CostObjects(ctx)
+		if err != nil {
+			costError(c)
+			return
+		}
+		common.ApiSuccess(c, gin.H{"items": items, "total": total})
 		return
 	}
 	if uid > 0 {
@@ -277,5 +326,5 @@ func CostReportOptions(c *gin.Context) {
 			return
 		}
 	}
-	common.ApiSuccess(c, gin.H{"channels": channels, "users": users, "models": models, "tokens": tokens})
+	common.ApiSuccess(c, gin.H{"models": models, "tokens": tokens})
 }

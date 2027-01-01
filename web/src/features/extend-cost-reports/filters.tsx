@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
+import { RatioTarget } from '@/features/extend-model-ratios/ratio-target'
 import { CompactDateTimeRangePicker } from '@/features/usage-logs/components/compact-date-time-range-picker'
 import { useStatus } from '@/hooks/use-status'
 import {
@@ -85,6 +86,26 @@ export function CostFilters(props: {
       />
       {selectors.map(({ kind, field, label }) => {
         if (kind === 'tokens' && !filter.user_id) return null
+        if (kind === 'users' || kind === 'channels') {
+          return (
+            <RatioTarget
+              key={kind}
+              owner={props.owner}
+              kind={kind}
+              label={label}
+              value={filter[field]}
+              load={(params) => getReport('options', params)}
+              onChange={(item) => {
+                if (kind === 'users') {
+                  update({
+                    user_id: item.id,
+                    token_id: item.id === filter.user_id ? filter.token_id : 0,
+                  })
+                } else update({ channel_id: item.id })
+              }}
+            />
+          )
+        }
         const list = options.data?.[kind] ?? []
         return (
           <Combobox
@@ -108,10 +129,6 @@ export function CostFilters(props: {
             ]}
             value={String(filter[field] || '')}
             onValueChange={(v) => {
-              if (field === 'user_id' && filter.user_id !== Number(v)) {
-                update({ user_id: Number(v), token_id: 0 })
-                return
-              }
               update({ [field]: field === 'model' ? (v ?? '') : Number(v) })
             }}
           />

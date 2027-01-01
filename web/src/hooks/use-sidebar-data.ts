@@ -95,7 +95,10 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             url: '/keys',
             icon: Key,
           },
-          ...(user && (!admin || hasPermission(user, 'model_ratios', 'read'))
+          ...(user &&
+          (!admin ||
+            hasPermission(user, 'model_ratios', 'read') ||
+            hasPermission(user, 'purchase_ratios', 'read'))
             ? [
                 {
                   title: t('Model Ratios'),

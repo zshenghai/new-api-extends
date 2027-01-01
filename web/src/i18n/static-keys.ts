@@ -21,7 +21,11 @@ For commercial licensing, please contact support@quantumnous.com
 export const STATIC_I18N_KEYS = [
   'View model ratios',
   'Manage model ratios',
-  'View and export cost reports',
+  'Purchase multipliers',
+  'View purchase multipliers',
+  'Manage purchase multipliers',
+  'View cost reports',
+  'Export cost reports',
   'Invalid model ratio parameters',
   'Model ratios changed or a scheduled rule overlaps. Refresh and retry.',
   'Model ratios are temporarily unavailable',

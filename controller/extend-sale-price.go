@@ -88,9 +88,13 @@ func GetSalePricing(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"preview": preview, "rules": rules, "groups": groups})
 }
 
-type customerSaleRoute struct {
-	Group string  `json:"group"`
-	Ratio float64 `json:"ratio"`
+func legacySaleRoutes(group string, groups []string) []model.LegacyRoute {
+	slices.Sort(groups)
+	var routes []model.LegacyRoute
+	for _, g := range groups {
+		routes = append(routes, model.LegacyRoute{Group: g, Ratio: service.GetUserGroupRatio(group, g)})
+	}
+	return routes
 }
 
 type customerSaleModel struct {
@@ -99,7 +103,7 @@ type customerSaleModel struct {
 	HasBasePrice     bool                `json:"has_base_price"`
 	RatioScaled      *int64              `json:"ratio_scaled,omitempty"`
 	HasCustomerPrice bool                `json:"has_customer_price,omitempty"`
-	LegacyRoutes     []customerSaleRoute `json:"legacy_routes,omitempty"`
+	LegacyRoutes     []model.LegacyRoute `json:"legacy_routes,omitempty"`
 }
 
 func saleCustomerGroups(group string) []string {
@@ -132,10 +136,7 @@ func getCustomerSaleModels(c *gin.Context, id int) {
 			if quotes.Enabled {
 				row.RatioScaled = new(quotes.Quotes[name].RatioScaled)
 			} else {
-				slices.Sort(groups)
-				for _, group := range groups {
-					row.LegacyRoutes = append(row.LegacyRoutes, customerSaleRoute{Group: group, Ratio: service.GetUserGroupRatio(quotes.Group, group)})
-				}
+				row.LegacyRoutes = legacySaleRoutes(quotes.Group, groups)
 			}
 		}
 		rows = append(rows, row)

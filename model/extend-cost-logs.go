@@ -80,11 +80,14 @@ func filterCostTaskIDs(tx *gorm.DB, ids []string) *gorm.DB {
 }
 
 type CostCursor struct {
-	At        int64  `json:"at"`
-	ID        int    `json:"id"`
-	RequestID string `json:"request_id"`
-	Tasks     bool   `json:"tasks"`
-	TaskID    int64  `json:"task_id"`
+	ExpectedAt      int64  `json:"expected_at,omitempty"`
+	ExpectedID      int    `json:"expected_id,omitempty"`
+	ExpectedRequest string `json:"expected_request,omitempty"`
+	At              int64  `json:"at"`
+	ID              int    `json:"id"`
+	RequestID       string `json:"request_id"`
+	Tasks           bool   `json:"tasks"`
+	TaskID          int64  `json:"task_id"`
 }
 
 type CostSource struct {
@@ -208,6 +211,10 @@ func (s *CostSource) CostLogPage(ctx context.Context, f CostLogFilter, after Cos
 		}
 		seen++
 		if seen > limit {
+			// Remember the next synchronous charge so retention between pages cannot silently drop it.
+			if l.Type == LogTypeConsume && CostTaskOf(l).TaskID == "" && (f.Model == "" || CostBillingModel(l) == f.Model) {
+				next.ExpectedAt, next.ExpectedID, next.ExpectedRequest = l.CreatedAt, l.Id, l.RequestId
+			}
 			return nil
 		}
 		next = CostCursor{At: l.CreatedAt, ID: l.Id, RequestID: l.RequestId}
@@ -225,7 +232,7 @@ func (s *CostSource) CostLogPage(ctx context.Context, f CostLogFilter, after Cos
 }
 
 func (s *CostSource) CostTaskPage(ctx context.Context, f CostLogFilter, after CostCursor, limit int) ([]Task, CostCursor, bool, error) {
-	db := DB.WithContext(ctx).Select("id, user_id, task_id, submit_time").
+	db := DB.WithContext(ctx).Select("id, user_id, task_id, submit_time, finish_time, quota, status, channel_id, properties, private_data").
 		Where("id <= ? AND submit_time BETWEEN ? AND ?", s.MaxTaskID, f.Start, min(f.End, s.Cutoff))
 	if f.UserID > 0 {
 		db = db.Where("user_id = ?", f.UserID)
@@ -247,10 +254,12 @@ func (s *CostSource) CostTaskPage(ctx context.Context, f CostLogFilter, after Co
 // because MySQL may use a case-insensitive collation.
 func (s *CostSource) CostTaskStarts(ctx context.Context, keys []CostTaskKey) (map[CostTaskKey]int64, error) {
 	starts := make(map[CostTaskKey]int64)
-	for batch := range slices.Chunk(keys, 400) {
+	for batch := range slices.Chunk(keys, 2048) {
 		ids := make([]string, 0, len(batch))
 		users := make([]int, 0, len(batch))
+		wanted := make(map[CostTaskKey]bool, len(batch))
 		for _, k := range batch {
+			wanted[k] = true
 			ids = append(ids, k.TaskID)
 			users = append(users, k.UserID)
 		}
@@ -260,7 +269,7 @@ func (s *CostSource) CostTaskStarts(ctx context.Context, keys []CostTaskKey) (ma
 		}
 		for _, task := range tasks {
 			key := CostTaskKey{task.UserId, task.TaskID}
-			if !slices.Contains(batch, key) {
+			if !wanted[key] {
 				continue
 			}
 			if _, exists := starts[key]; exists {
@@ -274,6 +283,23 @@ func (s *CostSource) CostTaskStarts(ctx context.Context, keys []CostTaskKey) (ma
 
 func (s *CostSource) StreamCostTaskLogs(ctx context.Context, ids []string, users []int, start int64, fn func(*Log) error) error {
 	tx := s.logs(ctx).Where("created_at >= ? AND user_id IN ?", start, users)
+	return streamCostTaskRows(tx, ids, fn)
+}
+
+// Later records may explain a changed task quota but never enter the report.
+func (s *CostSource) StreamLaterSettlements(ctx context.Context, ids []string, users []int, fn func(*Log) error) error {
+	tx := LOG_DB.WithContext(ctx).Model(&Log{}).Select("id,user_id,created_at,type,quota,request_id,other").
+		Where("user_id IN ? AND type IN ?", users, []int{LogTypeConsume, LogTypeRefund})
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		tx = tx.Where("created_at > ?", s.Cutoff)
+	} else {
+		// A backfilled older log cannot establish when it disappeared from this snapshot.
+		tx = tx.Where("created_at > ? OR (created_at = ? AND id > ?)", s.Cutoff, s.Cutoff, s.MaxID)
+	}
+	return streamCostTaskRows(tx, ids, fn)
+}
+
+func streamCostTaskRows(tx *gorm.DB, ids []string, fn func(*Log) error) error {
 	tx = filterCostTaskIDs(tx, ids)
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		tx = tx.Order("created_at, request_id")

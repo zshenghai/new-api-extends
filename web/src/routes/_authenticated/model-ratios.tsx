@@ -11,7 +11,9 @@ export const Route = createFileRoute('/_authenticated/model-ratios')({
     const { user } = useAuthStore.getState().auth
     if (
       !user ||
-      (user.role >= ROLE.ADMIN && !hasPermission(user, 'model_ratios', 'read'))
+      (user.role >= ROLE.ADMIN &&
+        !hasPermission(user, 'purchase_ratios', 'read') &&
+        !hasPermission(user, 'model_ratios', 'read'))
     ) {
       throw redirect({ to: '/403' })
     }

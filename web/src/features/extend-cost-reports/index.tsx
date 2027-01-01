@@ -38,10 +38,22 @@ export function CostReports() {
   ) {
     return <ForbiddenError />
   }
-  return <ReportView key={`${user.id}:${search.job}`} owner={user.id} />
+  return (
+    <ReportView
+      canExport={hasPermission(user, 'cost_reports', 'export')}
+      key={`${user.id}:${search.job}`}
+      owner={user.id}
+    />
+  )
 }
 
-function ReportView({ owner }: { owner: number }) {
+function ReportView({
+  owner,
+  canExport,
+}: {
+  owner: number
+  canExport: boolean
+}) {
   const { t } = useTranslation()
   const search = route.useSearch()
   const navigate = route.useNavigate()
@@ -178,6 +190,7 @@ function ReportView({ owner }: { owner: number }) {
               )}
               {job.status === 'done' && (
                 <Results
+                  canExport={canExport}
                   owner={owner}
                   job={job}
                   dimension={dimension}

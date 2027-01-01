@@ -14,5 +14,10 @@ func registerCostReportRoutes(api *gin.RouterGroup) {
 	handlePermissionRoute(g, "GET", "/latest", authz.CostReportsRead, controller.GetCostReport)
 	handlePermissionRoute(g, "GET", "/:id", authz.CostReportsRead, controller.GetCostReport)
 	handlePermissionRoute(g, "POST", "/:id/retry", authz.CostReportsRead, middleware.CriticalRateLimit(), controller.RetryCostReport)
-	handlePermissionRoute(g, "GET", "/:id/rows", authz.CostReportsRead, controller.CostReportRows)
+	handlePermissionRoute(g, "GET", "/:id/rows", authz.CostReportsRead, func(c *gin.Context) {
+		switch c.Query("dimension") {
+		case "csv", "token_csv":
+			middleware.RequirePermission(authz.CostExport)(c)
+		}
+	}, controller.CostReportRows)
 }

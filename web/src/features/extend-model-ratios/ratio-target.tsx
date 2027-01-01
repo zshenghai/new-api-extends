@@ -16,6 +16,7 @@ import { useDebounce } from '@/hooks/use-debounce'
 import { ratios, type Option } from './api'
 
 export function RatioTarget(props: {
+  load?: (params: object) => Promise<{ items: Option[]; total: number }>
   owner: number
   kind: 'users' | 'channels' | 'groups' | 'models'
   label: string
@@ -28,15 +29,26 @@ export function RatioTarget(props: {
   const [chosen, setChosen] = useState<Option>()
   const keyword = useDebounce(query, 250)
   const options = useInfiniteQuery({
-    queryKey: ['model-ratios', props.owner, 'options', props.kind, keyword],
+    queryKey: [
+      props.load ? 'cost-reports' : 'model-ratios',
+      props.owner,
+      'options',
+      props.kind,
+      keyword,
+    ],
+    enabled: !props.load || open || !!props.value,
     initialPageParam: 1,
-    queryFn: ({ pageParam }) =>
-      ratios<{ items: Option[]; total: number }>('/options', {
+    queryFn: ({ pageParam }) => {
+      const params = {
         kind: props.kind,
         keyword,
         p: pageParam,
         page_size: 100,
-      }),
+      }
+      return props.load
+        ? props.load(params)
+        : ratios<{ items: Option[]; total: number }>('/options', params)
+    },
     getNextPageParam: (last, pages) =>
       last.items?.length &&
       pages.reduce((n, page) => n + page.items.length, 0) < last.total
@@ -45,7 +57,9 @@ export function RatioTarget(props: {
     gcTime: 0,
   })
   const items = options.data?.pages.flatMap((page) => page.items ?? []) ?? []
-  const value = (option: Option) => option.id || option.name
+  if (props.load) items.unshift({ id: 0, name: `${props.label} · ${t('All')}` })
+  const value = (option: Option) =>
+    props.load ? option.id : option.id || option.name
   const label = (item: Option) =>
     item.id ? `${item.name} · #${item.id}` : item.name
   const selected =

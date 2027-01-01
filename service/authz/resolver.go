@@ -23,6 +23,10 @@ func Can(userID int, systemRole int, permission Permission) bool {
 	if e == nil {
 		return false
 	}
+	if permission.Resource == CostReportsRead.Resource || permission.Resource == PurchaseRead.Resource {
+		a, _ := e.GetAdapter().(*gormAdapter)
+		return financialGrant(a, userID, permission)
+	}
 	if effect, ok := explicitSubjectEffect(e, UserSubject(userID), permission); ok {
 		return effect == EffectAllow
 	}

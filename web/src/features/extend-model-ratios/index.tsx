@@ -28,31 +28,47 @@ const route = getRouteApi('/_authenticated/model-ratios')
 
 export function ModelRatios() {
   const user = useAuthStore((s) => s.auth.user)
-  if (
-    !user ||
-    (user.role >= ROLE.ADMIN && !hasPermission(user, 'model_ratios', 'read'))
-  ) {
+  const sales = hasPermission(user, 'model_ratios', 'read')
+  const purchase = hasPermission(user, 'purchase_ratios', 'read')
+  const requested = route.useSearch().view
+  const channel = requested ? requested.startsWith('channel') : !sales
+  if (!user || (user.role >= ROLE.ADMIN && !(channel ? purchase : sales))) {
     return <ForbiddenError />
   }
   return (
     <RatioList
-      key={`${user.id}:${user.role}`}
+      both={sales && purchase}
+      channel={channel}
+      key={`${user.id}:${user.role}:${channel}`}
       owner={user.id}
       self={user.role < ROLE.ADMIN}
       editable={
-        user.role >= ROLE.ADMIN && hasPermission(user, 'model_ratios', 'write')
+        user.role >= ROLE.ADMIN &&
+        hasPermission(
+          user,
+          channel ? 'purchase_ratios' : 'model_ratios',
+          'write'
+        )
       }
     />
   )
 }
 
-function RatioList(props: { owner: number; self: boolean; editable: boolean }) {
+function RatioList(props: {
+  owner: number
+  both: boolean
+  channel: boolean
+  self: boolean
+  editable: boolean
+}) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
   const search = route.useSearch()
   const navigate = route.useNavigate()
   const [selected, select] = useState<RatioRow>()
-  const view = props.self ? 'self' : (search.view ?? 'user')
+  const view = props.self
+    ? 'self'
+    : (search.view ?? (props.channel ? 'channel' : 'user'))
   const channel = view === 'channel' || view === 'channels'
   const reverse = view === 'users' || view === 'channels'
   const group = view === 'group'
@@ -159,6 +175,23 @@ function RatioList(props: { owner: number; self: boolean; editable: boolean }) {
     })
   }
   if (view === 'user' || view === 'users') {
+    if (preview) {
+      columns.push({
+        id: 'current',
+        header: t('Current multiplier'),
+        cell: (r) => {
+          if (r.available === false) return t('Unavailable')
+          if (r.has_base_price === false) return t('Not configured')
+          return (
+            r.legacy_routes?.map((route) => (
+              <div key={route.group}>
+                {route.group} · {ratioText(route.ratio)}
+              </div>
+            )) ?? '—'
+          )
+        },
+      })
+    }
     columns.push(
       {
         id: 'group_ratio',
@@ -179,7 +212,11 @@ function RatioList(props: { owner: number; self: boolean; editable: boolean }) {
         preview && !props.self
           ? t('Sales multiplier preview')
           : t('Effective multiplier'),
-      cell: (r) => ratioText(preview && props.self ? undefined : r.ratio),
+      cell: (r) => {
+        if (!preview && r.available === false) return t('Unavailable')
+        if (!preview && r.has_base_price === false) return t('Not configured')
+        return ratioText(preview && props.self ? undefined : r.ratio)
+      },
     },
     {
       id: 'start',
@@ -205,7 +242,7 @@ function RatioList(props: { owner: number; self: boolean; editable: boolean }) {
     <SectionPageLayout fixedContent stackActionsOnMobile>
       <SectionPageLayout.Title>{t('Model Ratios')}</SectionPageLayout.Title>
       <SectionPageLayout.Actions>
-        {!props.self && (
+        {!props.self && props.both && (
           <Tabs
             value={channel ? 'channels' : 'customers'}
             onValueChange={(v) =>

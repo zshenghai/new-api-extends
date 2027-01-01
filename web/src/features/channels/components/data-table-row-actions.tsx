@@ -279,7 +279,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
             </DropdownMenuItem>
           )}
 
-          {router && hasPermission(currentUser, 'model_ratios', 'read') && (
+          {router && hasPermission(currentUser, 'purchase_ratios', 'read') && (
             <DropdownMenuItem
               render={
                 <Link

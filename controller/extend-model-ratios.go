@@ -3,6 +3,7 @@ package controller
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/authz"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -56,6 +58,7 @@ func GetModelRatioOptions(c *gin.Context) {
 		return
 	}
 	q.View = c.Query("kind")
+	q.Purchase = q.View == "models" && authz.Can(c.GetInt("id"), c.GetInt("role"), authz.PurchaseRead)
 	items, total, err := q.Options(c.Request.Context(), ratio_setting.GetGroupRatioCopy())
 	modelRatioResponse(c, gin.H{"items": items, "total": total}, err)
 }
@@ -69,6 +72,7 @@ func GetModelRatios(c *gin.Context) {
 	var err error
 	switch q.View {
 	case "channel", "channels":
+		q.Purchase = true // Both views require PurchaseRead at the route.
 		page, err = q.ChannelPage(c.Request.Context())
 	case "users":
 		page, err = q.UsersPage(c.Request.Context())
@@ -83,6 +87,32 @@ func GetModelRatios(c *gin.Context) {
 		page, err = q.SalePage(c.Request.Context(), nil, saleCustomerGroups)
 	default:
 		err = model.ErrSaleInput
+	}
+	if err == nil && (q.View == "user" || q.View == "users") {
+		pricing := map[string]model.Pricing{}
+		for _, p := range model.GetPricing() {
+			pricing[p.ModelName] = p
+		}
+		for i := range page.Items {
+			r := &page.Items[i]
+			item := pricing[r.ModelName]
+			item.ModelName = r.ModelName
+			groups := r.Routes
+			if q.View == "users" {
+				for _, g := range saleCustomerGroups(r.Group) {
+					if slices.Contains(item.EnableGroup, g) {
+						groups = append(groups, g)
+					}
+				}
+			}
+			available := len(groups) > 0
+			priced := available && helper.HasConfiguredSaleBasePrice(item)
+			r.Available = &available
+			r.HasBasePrice = &priced
+			if !page.Enabled && priced {
+				r.LegacyRoutes = legacySaleRoutes(r.Group, groups)
+			}
+		}
 	}
 	modelRatioResponse(c, page, err)
 }

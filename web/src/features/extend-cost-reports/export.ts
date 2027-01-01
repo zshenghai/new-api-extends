@@ -54,7 +54,8 @@ export async function exportCosts(
     units: t('Resource unit'),
     request: t('Request (unit)'),
   }
-  const lines = [toCsvLine(header)]
+  const parts: Blob[] = []
+  let received = 0
   let total: number | undefined
   const size = 1000
   for (let page = 1; ; page++) {
@@ -63,10 +64,11 @@ export async function exportCosts(
     total ??= result.total
     if (
       result.total !== total ||
-      result.items.length !== Math.min(total - lines.length + 1, size)
+      result.items.length !== Math.min(total - received, size)
     ) {
       throw new Error(t('Cost report unavailable'))
     }
+    const lines = page === 1 ? [toCsvLine(header)] : []
     for (const row of result.items) {
       const token =
         row.token_id > 0
@@ -102,9 +104,11 @@ export async function exportCosts(
         )
       )
     }
-    if (lines.length - 1 === total) break
+    parts.push(new Blob([lines.join('')]))
+    received += result.items.length
+    if (received === total) break
   }
   if (total > 0) {
-    downloadCsv(`cost-${dimension}-${job.id}.csv`, lines)
+    downloadCsv(`cost-${dimension}-${job.id}.csv`, parts)
   }
 }

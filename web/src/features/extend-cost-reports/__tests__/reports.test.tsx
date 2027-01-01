@@ -99,7 +99,8 @@ function reports(status: 'done' | 'running' | 'failed', logVisible = true) {
           data: {
             models: [],
             channels: [],
-            users: [
+            total: 2,
+            items: [
               { id: 9, name: 'first' },
               { id: 10, name: 'second' },
             ],
@@ -136,6 +137,7 @@ it('restores a completed job and its page, but hides log navigation when log vis
   const { get } = reports('done', false)
   expect(await screen.findByRole('button', { name: 'demo' })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Open menu' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Export CSV' })).toBeNull()
   expect(screen.getByText('2 / 2')).toBeVisible()
   expect(screen.getAllByRole('alert')).toHaveLength(2)
   expect(get).toHaveBeenCalledWith(

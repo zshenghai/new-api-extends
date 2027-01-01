@@ -155,7 +155,7 @@ func TestSetUserPermissionsStoresOnlyOverrides(t *testing.T) {
 			ActionSecretView:     false,
 		},
 		"model_ratios": {ActionRead: true, ActionWrite: true},
-		"cost_reports": {ActionRead: true},
+		"cost_reports": {ActionRead: false, "export": false}, "purchase_ratios": {ActionRead: false, ActionWrite: false},
 		ResourceTaskPlugin: {
 			ActionBind: false,
 		},
@@ -189,7 +189,7 @@ func TestSetUserPermissionsStoresOnlyOverrides(t *testing.T) {
 			ActionSecretView:     false,
 		},
 		"model_ratios": {ActionRead: true, ActionWrite: true},
-		"cost_reports": {ActionRead: true},
+		"cost_reports": {ActionRead: false, "export": false}, "purchase_ratios": {ActionRead: false, ActionWrite: false},
 		ResourceTaskPlugin: {
 			ActionBind: false,
 		},
@@ -323,4 +323,18 @@ func TestTaskPluginBindIsRootOnlyUntilGranted(t *testing.T) {
 	_, err = enforcer.RemovePolicy(RoleSubject(BuiltInRoleAdmin), ResourceTaskPlugin, ActionBind, EffectAllow)
 	require.NoError(t, err)
 	assert.False(t, Can(2, common.RoleAdminUser, TaskPluginBind))
+}
+
+func TestCostExplicitGrant(t *testing.T) {
+	db := newAuthzTestDB(t)
+	require.NoError(t, Init(db))
+	for _, p := range []Permission{CostReportsRead, {"cost_reports", "export"}, {"purchase_ratios", "read"}, {"purchase_ratios", "write"}} {
+		assert.True(t, Can(42, common.RoleRootUser, p))
+		assert.False(t, Can(42, common.RoleAdminUser, p), p.Resource)
+		require.NoError(t, SetUserPermissions(42, PermissionsMap{p.Resource: {p.Action: true}}))
+		assert.True(t, Can(42, common.RoleAdminUser, p))
+		assert.False(t, Can(42, common.RoleCommonUser, p))
+		require.NoError(t, ClearUserPermissionsInTx(db, 42))
+		assert.False(t, Can(42, common.RoleAdminUser, p), "stale enforcer")
+	}
 }

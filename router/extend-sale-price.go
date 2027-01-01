@@ -18,9 +18,28 @@ func registerSalePriceRoutes(api *gin.RouterGroup) {
 	ratios := api.Group("/model-ratios", middleware.DisableCache())
 	ratios.GET("/self", middleware.UserAuth(), controller.GetPersonalModelRatios)
 	ratios.GET("/self/history", middleware.UserAuth(), controller.GetPersonalModelRatios)
-	admin := ratios.Group("", middleware.AdminAuth(), read)
-	admin.GET("", controller.GetModelRatios)
-	admin.GET("/options", controller.GetModelRatioOptions)
-	admin.GET("/channel/history", controller.GetChannelCostHistory)
-	admin.POST("/channel", write, controller.SaveChannelCostRatio)
+	purchase := middleware.RequirePermission(authz.PurchaseRead)
+	admin := ratios.Group("", middleware.AdminAuth())
+	choose := func(c *gin.Context) {
+		view := c.Query("view")
+		if c.FullPath() == ratios.BasePath()+"/options" {
+			view = c.Query("kind")
+		}
+		switch view {
+		case "channel", "channels":
+			purchase(c)
+		case "models":
+			if authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ModelRatiosRead) {
+				c.Next()
+			} else {
+				purchase(c)
+			}
+		default:
+			read(c)
+		}
+	}
+	admin.GET("", choose, controller.GetModelRatios)
+	admin.GET("/options", choose, controller.GetModelRatioOptions)
+	admin.GET("/channel/history", purchase, controller.GetChannelCostHistory)
+	admin.POST("/channel", purchase, middleware.RequirePermission(authz.PurchaseWrite), controller.SaveChannelCostRatio)
 }

@@ -17,7 +17,13 @@ function editor(editable = true) {
   vi.spyOn(api, 'get').mockResolvedValue({
     data: {
       success: true,
-      data: { version: 3, intervals: [current], history: [] },
+      data: {
+        version: 3,
+        ratio: 0.8,
+        uniform_ratio: 0.7,
+        intervals: [current],
+        history: [],
+      },
     },
   })
   const post = vi.spyOn(api, 'post').mockResolvedValue({
@@ -93,4 +99,35 @@ it('shows history without a form for read-only access', async () => {
   editor(false)
   expect(await screen.findByRole('heading', { name: 'History' })).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Preview' })).toBeNull()
+})
+
+it('uses the fetched price and version together and protects edits', async () => {
+  const { post, user } = editor()
+  const input = await screen.findByRole('textbox', {
+    name: 'Purchase multiplier',
+  })
+  expect(input).toHaveValue('0.8')
+  vi.mocked(api.get).mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: { version: 4, ratio: 0.9, intervals: [], history: [] },
+    },
+  })
+  await user.clear(input)
+  await user.type(input, '0.5')
+  await user.click(screen.getByRole('button', { name: 'Reload' }))
+  const dialog = await screen.findByRole('alertdialog')
+  await user.click(within(dialog).getByRole('button', { name: 'Reload' }))
+  await waitFor(() =>
+    expect(
+      screen.getByRole('textbox', { name: 'Purchase multiplier' })
+    ).toHaveValue('0.9')
+  )
+  await user.click(screen.getByRole('button', { name: 'Preview' }))
+  await waitFor(() =>
+    expect(post.mock.calls[0][1]).toMatchObject({
+      ratio: '0.9',
+      expected_version: 4,
+    })
+  )
 })

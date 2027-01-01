@@ -2,6 +2,9 @@ import { api } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 export type RatioRow = {
+  available?: boolean
+  has_base_price?: boolean
+  legacy_routes?: { group: string; ratio: number }[]
   model_name: string
   user_id?: number
   username?: string
@@ -36,6 +39,8 @@ export type CostCommand = Target & {
 }
 export type Change = { before: Interval[]; after: Interval[] }
 export type ChannelHistory = {
+  ratio: number
+  uniform_ratio: number
   version: number
   intervals: Interval[]
   history: (Change & {

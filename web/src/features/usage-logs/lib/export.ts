@@ -111,7 +111,7 @@ export function toCsvLine(cells: string[]): string {
 }
 
 /** Save CSV lines as a UTF-8 file that spreadsheet apps open correctly. */
-export function downloadCsv(filename: string, lines: string[]): void {
+export function downloadCsv(filename: string, lines: (string | Blob)[]): void {
   const blob = new Blob(['\uFEFF', ...lines], {
     type: 'text/csv;charset=utf-8',
   })

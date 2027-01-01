@@ -367,16 +367,18 @@ func (cmd ChannelCostCommand) Save(ctx context.Context, operator, role int) (aud
 }
 
 type ChannelCostHistory struct {
-	Version   int64              `json:"version"`
-	Intervals []CostInterval     `json:"intervals"`
-	History   []ChannelCostAudit `json:"history"`
+	Ratio        float64            `json:"ratio"`
+	UniformRatio float64            `json:"uniform_ratio"`
+	Version      int64              `json:"version"`
+	Intervals    []CostInterval     `json:"intervals"`
+	History      []ChannelCostAudit `json:"history"`
 }
 
 func ReadChannelCostHistory(ctx context.Context, id int, name string) (out ChannelCostHistory, err error) {
 	if id <= 0 || name != "" && !validSaleName(name, 255) {
 		return out, ErrSaleInput
 	}
-	err = withSaleSnapshot(ctx, func(tx *gorm.DB, _ int64) error {
+	err = withSaleSnapshot(ctx, func(tx *gorm.DB, at int64) error {
 		if err := tx.Select("id").First(&Channel{}, id).Error; err != nil {
 			return err
 		}
@@ -386,11 +388,15 @@ func ReadChannelCostHistory(ctx context.Context, id int, name string) (out Chann
 			return err
 		}
 		key := saleKey(name)
-		var rows []ChannelCostRatio
-		if err := tx.Where("channel_id = ? AND model_key = ?", id, key).Order("effective_at").Find(&rows).Error; err != nil {
+		snapshot, err := loadCostRules(tx.Where("channel_id = ? AND model_key IN ?", id, []string{key, saleKey("")}))
+		if err != nil {
 			return err
 		}
-		out.Intervals = costIntervals(rows)
+		out.Intervals = costIntervals(snapshot[id][name])
+		current, _, _ := snapshot.Lookup(id, name, at)
+		uniform, _, _ := snapshot.Lookup(id, "", at)
+		out.Ratio = current.InexactFloat64()
+		out.UniformRatio = uniform.InexactFloat64()
 		if err := tx.Where("channel_id = ? AND model_key = ?", id, key).Order("id DESC").Find(&out.History).Error; err != nil {
 			return err
 		}

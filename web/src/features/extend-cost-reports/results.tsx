@@ -31,6 +31,7 @@ import { exportCosts } from './export'
 type Page = { page: number; pageSize: 20 | 50 | 100 }
 export function Results(
   props: Page & {
+    canExport: boolean
     owner: number
     job: Report
     dimension: Dimension
@@ -185,15 +186,17 @@ export function Results(
           ))}
         </dl>
         <div className='flex flex-wrap items-center gap-2'>
-          <Button
-            size='sm'
-            variant='outline'
-            disabled={download.isPending || !total}
-            onClick={() => download.mutate(false)}
-          >
-            {t('Export CSV')}
-          </Button>
-          {job.filter.user_id > 0 && (
+          {props.canExport && !summary.incomplete && (
+            <Button
+              size='sm'
+              variant='outline'
+              disabled={download.isPending || !total}
+              onClick={() => download.mutate(false)}
+            >
+              {t('Export CSV')}
+            </Button>
+          )}
+          {props.canExport && !summary.incomplete && job.filter.user_id > 0 && (
             <Button
               size='sm'
               variant='outline'
@@ -214,6 +217,14 @@ export function Results(
             </span>
           )}
         </div>
+        {!!summary.incomplete && (
+          <p role='alert' className='text-destructive'>
+            {t(
+              'Missing or inconsistent charges for {{records}} tasks. Totals are partial. Export disabled.',
+              { records: summary.incomplete }
+            )}
+          </p>
+        )}
         {summary.fallback > 0 && (
           <p role='alert'>
             {t(

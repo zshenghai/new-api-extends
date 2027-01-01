@@ -411,6 +411,12 @@ func RequirePermission(permission authz.Permission) func(c *gin.Context) {
 	return func(c *gin.Context) {
 		role := c.GetInt("role")
 		userID := c.GetInt("id")
+		if permission == authz.CostExport {
+			if lookup := requestAccessTokenLookup(c); lookup != nil && !lookup.legacy && (lookup.token == nil || !service.AccessTokenScopeGranted(lookup.token.GetScopes(), "cost_reports:export")) {
+				abortWithWebMessage(c, http.StatusForbidden, "", common.NewMessage("Unauthorized, insufficient privileges"))
+				return
+			}
+		}
 		if authz.Can(userID, role, permission) {
 			c.Next()
 			return

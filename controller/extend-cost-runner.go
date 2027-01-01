@@ -69,7 +69,7 @@ func (costRunner) Run(ctx context.Context, task *model.SystemTask, runner string
 			status = model.SystemTaskStatusFailed
 			if ctx.Err() == nil {
 				common.SysError(fmt.Sprintf("cost segment failed (%T)", err))
-				db.Model(&model.CostReport{}).Where("id = ? AND status = ? AND segments = ?", job.ID, "running", job.Segments).Update("status", "failed")
+				db.Model(&model.CostReport{}).Where("id = ? AND status = ? AND segments = ? AND expires_at > ?", job.ID, "running", job.Segments, common.GetTimestamp()).Updates(map[string]any{"status": "failed", "active_key": nil})
 			}
 			return
 		}
@@ -103,7 +103,12 @@ func advanceCostReport(ctx context.Context, job *model.CostReport, limit int) er
 	buckets := make(map[string]*costRow)
 	kinds := make(map[string]string)
 	add := func(kind string, key costKey, totals costTotals) error {
-		raw, err := common.Marshal(key)
+		// A display name is not an account identifier.
+		identity := key
+		if identity.UserID > 0 {
+			identity.Username = ""
+		}
+		raw, err := common.Marshal(identity)
 		if err != nil {
 			return err
 		}
@@ -112,11 +117,17 @@ func advanceCostReport(ctx context.Context, job *model.CostReport, limit int) er
 			buckets[bucket] = &costRow{costKey: key}
 			kinds[bucket] = kind
 		}
+		if key.Username != "" && (buckets[bucket].Username == "" || key.Username < buckets[bucket].Username) {
+			buckets[bucket].Username = key.Username
+		}
 		buckets[bucket].Add(totals)
 		return nil
 	}
 	for _, r := range rows {
 		summary.Add(r.costTotals)
+		if r.Incomplete > 0 {
+			continue
+		}
 		key := r.costKey
 		if filter.UserID > 0 {
 			if err := add("token_csv", key, r.costTotals); err != nil {
@@ -156,9 +167,12 @@ func advanceCostReport(ctx context.Context, job *model.CostReport, limit int) er
 	if done {
 		status = "done"
 	}
-	updates := map[string]any{"cursor": cursorData, "segments": job.Segments + 1, "summary": summaryData, "status": status, "expires_at": common.GetTimestamp() + 86400}
+	updates := map[string]any{"cursor": cursorData, "segments": job.Segments + 1, "summary": summaryData, "status": status}
+	if done {
+		updates["active_key"] = nil
+	}
 	err = model.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		claim := tx.Model(&model.CostReport{}).Where("id = ? AND status = ? AND segments = ?", job.ID, "running", job.Segments).Updates(updates)
+		claim := tx.Model(&model.CostReport{}).Where("id = ? AND status = ? AND segments = ? AND expires_at > ?", job.ID, "running", job.Segments, common.GetTimestamp()).Updates(updates)
 		if claim.Error != nil {
 			return claim.Error
 		}
@@ -180,6 +194,9 @@ func advanceCostReport(ctx context.Context, job *model.CostReport, limit int) er
 				var row costRow
 				if err := common.Unmarshal(saved.Payload, &row); err != nil {
 					return err
+				}
+				if row.Username != "" && (buckets[saved.Bucket].Username == "" || row.Username < buckets[saved.Bucket].Username) {
+					buckets[saved.Bucket].Username = row.Username
 				}
 				buckets[saved.Bucket].Add(row.costTotals)
 			}

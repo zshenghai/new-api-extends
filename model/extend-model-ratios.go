@@ -12,6 +12,7 @@ import (
 )
 
 type RatioQuery struct {
+	Purchase                                       bool
 	View, Keyword, Filter, Scope, Group, ModelName string
 	Role, UserID, ChannelID, Offset, Limit         int
 }
@@ -22,21 +23,29 @@ type RatioOption struct {
 	Group string `json:"group,omitempty"`
 }
 
+type LegacyRoute struct {
+	Group string  `json:"group"`
+	Ratio float64 `json:"ratio"`
+}
 type ModelRatio struct {
-	ModelName    string   `json:"model_name"`
-	Ratio        *float64 `json:"ratio,omitempty"`
-	EffectiveAt  int64    `json:"effective_at"`
-	EndsAt       int64    `json:"ends_at"`
-	UserID       int      `json:"user_id,omitempty"`
-	Username     string   `json:"username,omitempty"`
-	Group        string   `json:"group,omitempty"`
-	GroupRatio   *float64 `json:"group_ratio,omitempty"`
-	UserRatio    *float64 `json:"user_ratio,omitempty"`
-	ChannelID    int      `json:"channel_id,omitempty"`
-	ChannelName  string   `json:"channel_name,omitempty"`
-	UniformRatio *float64 `json:"uniform_ratio,omitempty"`
-	ModelRatio   *float64 `json:"model_ratio,omitempty"`
-	Version      int64    `json:"version"`
+	Routes       []string      `json:"-"`
+	Available    *bool         `json:"available,omitempty"`
+	HasBasePrice *bool         `json:"has_base_price,omitempty"`
+	LegacyRoutes []LegacyRoute `json:"legacy_routes,omitempty"`
+	ModelName    string        `json:"model_name"`
+	Ratio        *float64      `json:"ratio,omitempty"`
+	EffectiveAt  int64         `json:"effective_at"`
+	EndsAt       int64         `json:"ends_at"`
+	UserID       int           `json:"user_id,omitempty"`
+	Username     string        `json:"username,omitempty"`
+	Group        string        `json:"group,omitempty"`
+	GroupRatio   *float64      `json:"group_ratio,omitempty"`
+	UserRatio    *float64      `json:"user_ratio,omitempty"`
+	ChannelID    int           `json:"channel_id,omitempty"`
+	ChannelName  string        `json:"channel_name,omitempty"`
+	UniformRatio *float64      `json:"uniform_ratio,omitempty"`
+	ModelRatio   *float64      `json:"model_ratio,omitempty"`
+	Version      int64         `json:"version"`
 }
 
 type ModelRatioPage struct {
@@ -66,7 +75,13 @@ func (q RatioQuery) bounds(total int) (int, int) {
 	return min(total, q.Offset), min(total, q.Offset+q.Limit)
 }
 
-func (q RatioQuery) objects(tx *gorm.DB) (options []RatioOption, total int64, err error) {
+func (q RatioQuery) CostObjects(ctx context.Context) ([]RatioOption, int64, error) {
+	return q.listObjects(DB.WithContext(ctx).Unscoped(), true)
+}
+func (q RatioQuery) objects(tx *gorm.DB) ([]RatioOption, int64, error) {
+	return q.listObjects(tx, false)
+}
+func (q RatioQuery) listObjects(tx *gorm.DB, cost bool) (options []RatioOption, total int64, err error) {
 	options = make([]RatioOption, 0)
 	var query *gorm.DB
 	name := "name"
@@ -74,7 +89,9 @@ func (q RatioQuery) objects(tx *gorm.DB) (options []RatioOption, total int64, er
 	case "users":
 		name = "username"
 		query = tx.Model(&User{}).Select("id, username AS name, " + commonGroupCol)
-		if q.Role != common.RoleRootUser {
+		if cost {
+			query = query.Select("id, username AS name")
+		} else if q.Role != common.RoleRootUser {
 			query = query.Where("role < ?", q.Role)
 		}
 	case "channels":
@@ -127,6 +144,9 @@ func (q RatioQuery) Options(ctx context.Context, groups map[string]float64) ([]R
 		names, err = platformRatioModels(db)
 		if err != nil {
 			return nil, 0, err
+		}
+		if !q.Purchase {
+			break
 		}
 		var archived []ChannelCostAudit
 		if err := db.Distinct("model_key", "model_name").Find(&archived).Error; err != nil {
@@ -186,6 +206,9 @@ func (q RatioQuery) ChannelPage(ctx context.Context) (page ModelRatioPage, err e
 				}
 				for _, name := range channel.GetModels() {
 					names[name] = true
+				}
+				if !q.Purchase {
+					break
 				}
 				var archived []ChannelCostAudit
 				if err := tx.Distinct("model_name", "model_key").Where("channel_id = ?", q.ChannelID).Find(&archived).Error; err != nil {
@@ -379,13 +402,13 @@ func (q RatioQuery) UsersPage(ctx context.Context) (page ModelRatioPage, err err
 
 func (q RatioQuery) SalePage(ctx context.Context, visible map[string]bool, usableGroups func(string) []string) (page ModelRatioPage, err error) {
 	var quotes SaleQuotes
+	var routes map[string][]string
 	var names []string
 	switch q.View {
 	case "user":
 		if q.UserID <= 0 {
 			return page, ErrSaleInput
 		}
-		var routes map[string][]string
 		quotes, routes, err = PreviewCustomerSaleModels(ctx, q.UserID, q.Role, usableGroups)
 		if err != nil {
 			return page, err
@@ -461,6 +484,7 @@ func (q RatioQuery) SalePage(ctx context.Context, visible map[string]bool, usabl
 		row := ModelRatio{ModelName: name}
 		if q.View != "self" {
 			row.UserID, row.Group = q.UserID, quotes.Group
+			row.Routes = routes[name]
 		}
 		if q.View != "self" || quotes.Enabled && visible[name] {
 			quote := quotes.Quotes[name]

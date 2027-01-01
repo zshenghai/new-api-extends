@@ -62,6 +62,7 @@ type costKey struct {
 type costTotals struct {
 	Count      int              `json:"count"`
 	Fallback   int              `json:"fallback"`
+	Incomplete int              `json:"incomplete"`
 	Warnings   int              `json:"warnings"`
 	Input      *int64           `json:"input"`
 	Output     *int64           `json:"output"`
@@ -82,6 +83,7 @@ func (t *costTotals) Add(other costTotals) {
 	t.Count += other.Count
 	t.Fallback += other.Fallback
 	t.Warnings += other.Warnings
+	t.Incomplete += other.Incomplete
 	t.List = t.List.Add(other.List)
 	t.Actual = t.Actual.Add(other.Actual)
 	t.Cost = t.Cost.Add(other.Cost)
@@ -109,7 +111,10 @@ func (t *costTotals) Add(other costTotals) {
 }
 
 type costTask struct {
+	finalQuota       *int
 	submitted        int64
+	evidence         *model.Log
+	invalid          bool
 	initial, final   *model.Log
 	actual, previous int
 	warning          bool
@@ -157,18 +162,19 @@ func (t *costTask) record(l *model.Log) error {
 	return nil
 }
 
+func matchesCost(f costFilter, l *model.Log) bool {
+	return (f.ChannelID == 0 || l.ChannelId == f.ChannelID) && (f.UserID == 0 || l.UserId == f.UserID) && (f.TokenID == 0 || f.TokenID < 0 && l.TokenId <= 0 || f.TokenID == l.TokenId) && (f.Model == "" || f.Model == model.CostBillingModel(l))
+}
 func (s *costSnapshot) charge(prices *model.UsagePricing, f costFilter, task costTask, groups map[costKey]*costTotals) error {
 	l := task.initial
 	if l.Quota < 0 || l.Quota > math.MaxInt32 {
 		return errors.New("invalid log quota")
 	}
-	if f.ChannelID > 0 && l.ChannelId != f.ChannelID || f.UserID > 0 && l.UserId != f.UserID || f.TokenID > 0 && l.TokenId != f.TokenID || f.TokenID < 0 && l.TokenId > 0 {
+	if !matchesCost(f, l) {
 		return nil
 	}
 	name := model.CostBillingModel(l)
-	if f.Model != "" && name != f.Model {
-		return nil
-	}
+
 	at := task.submitted
 	if at == 0 {
 		at = l.CreatedAt
@@ -253,6 +259,7 @@ func computeCostSegment(ctx context.Context, s *costSnapshot, f costFilter, afte
 	var next model.CostCursor
 	var done bool
 	remaining := limit
+	missing := 0
 	if after.Tasks {
 		var page []model.Task
 		page, next, done, err = s.CostTaskPage(ctx, f, after, limit)
@@ -260,13 +267,27 @@ func computeCostSegment(ctx context.Context, s *costSnapshot, f costFilter, afte
 			return nil, after, false, err
 		}
 		for _, t := range page {
+			task := &costTask{submitted: t.SubmitTime}
+			if t.Status == model.TaskStatusSuccess && t.FinishTime <= s.Cutoff {
+				task.finalQuota = new(t.Quota)
+			}
+			if t.Quota > 0 || t.Status == model.TaskStatusSuccess {
+				task.evidence = &model.Log{ChannelId: t.ChannelId, UserId: t.UserId, TokenId: t.PrivateData.TokenId, ModelName: t.Properties.OriginModelName}
+			}
 			if t.TaskID == "" || t.UserId <= 0 {
+				if task.evidence != nil && matchesCost(f, task.evidence) {
+					missing++
+				}
 				continue
 			}
-			tasks[model.CostTaskKey{UserID: t.UserId, TaskID: t.TaskID}] = &costTask{submitted: t.SubmitTime}
+			tasks[model.CostTaskKey{UserID: t.UserId, TaskID: t.TaskID}] = task
 		}
 	} else {
+		expected := after.ExpectedAt != 0
 		next, done, err = s.CostLogPage(ctx, f, after, limit, func(l *model.Log) error {
+			if remaining == limit && expected && after.ExpectedAt == l.CreatedAt && after.ExpectedID == l.Id && after.ExpectedRequest == l.RequestId {
+				expected = false
+			}
 			remaining--
 			if key := model.CostTaskOf(l); key.TaskID != "" {
 				tasks[key] = &costTask{}
@@ -280,7 +301,10 @@ func computeCostSegment(ctx context.Context, s *costSnapshot, f costFilter, afte
 			}
 			_ = common.UnmarshalJsonStr(l.Other, &m)
 			if m.Before != nil || m.After != nil {
-				return errors.New("unattributed task settlement")
+				if matchesCost(f, l) {
+					missing++
+				}
+				return nil
 			}
 			if l.Type == model.LogTypeRefund {
 				return nil
@@ -289,6 +313,9 @@ func computeCostSegment(ctx context.Context, s *costSnapshot, f costFilter, afte
 		})
 		if err != nil {
 			return nil, after, false, err
+		}
+		if expected {
+			missing++
 		}
 	}
 	starts, err := s.CostTaskStarts(ctx, slices.Collect(maps.Keys(tasks)))
@@ -301,11 +328,14 @@ func computeCostSegment(ctx context.Context, s *costSnapshot, f costFilter, afte
 		maps.DeleteFunc(tasks, func(key model.CostTaskKey, _ *costTask) bool { return starts[key] > 0 })
 	}
 	start := int64(0)
-	if after.Tasks {
-		start = f.Start
+	// One task scan per segment. Supported SQLite builds allow 32766 variables.
+	if after.Tasks && len(tasks) > 0 {
+		start = math.MaxInt64
+		for _, task := range tasks {
+			start = min(start, task.submitted)
+		}
 	}
-	// Stay below the SQLite parameter limit, even with one owner per task.
-	for batch := range slices.Chunk(slices.Collect(maps.Keys(tasks)), 400) {
+	for batch := range slices.Chunk(slices.Collect(maps.Keys(tasks)), 2048) {
 		selected := make(map[model.CostTaskKey]*costTask, len(batch))
 		users := make([]int, 0, len(batch))
 		names := make([]string, 0, len(batch))
@@ -316,20 +346,60 @@ func computeCostSegment(ctx context.Context, s *costSnapshot, f costFilter, afte
 		}
 		err = s.StreamCostTaskLogs(ctx, names, users, start, func(l *model.Log) error {
 			if t := selected[model.CostTaskOf(l)]; t != nil {
-				return t.record(l)
+				if err := t.record(l); err != nil {
+					t.invalid = true
+					if t.evidence == nil && (after.Tasks || l.CreatedAt >= f.Start && l.CreatedAt <= f.End && matchesCost(f, l)) {
+						t.evidence = l
+					}
+				}
 			}
 			return nil
 		})
 		if err != nil {
 			return nil, after, false, err
 		}
+		// Check a copy so post-cutoff settlements cannot change the frozen amounts or usage.
+		later := make(map[model.CostTaskKey]*costTask)
+		names, users = names[:0], users[:0]
+		for key, t := range selected {
+			if t.finalQuota == nil || t.initial == nil || t.invalid || t.actual == *t.finalQuota || !matchesCost(f, t.initial) {
+				continue
+			}
+			copyTask := *t
+			later[key] = &copyTask
+			names = append(names, key.TaskID)
+			users = append(users, key.UserID)
+		}
+		if len(later) > 0 {
+			err = s.StreamLaterSettlements(ctx, names, users, func(l *model.Log) error {
+				if t := later[model.CostTaskOf(l)]; t != nil && t.record(l) != nil {
+					t.invalid = true
+				}
+				return nil
+			})
+			if err != nil {
+				return nil, after, false, err
+			}
+			for key, t := range later {
+				selected[key].invalid = t.invalid || t.actual != *t.finalQuota
+			}
+		}
 	}
 	for _, task := range tasks {
 		l := task.initial
 		if l == nil {
+			if e := task.evidence; e != nil && matchesCost(f, e) && (after.Tasks || candidates[model.CostCursor{At: e.CreatedAt, ID: e.Id, RequestID: e.RequestId}]) {
+				missing++
+			}
 			continue
 		}
 		if !after.Tasks && !candidates[model.CostCursor{At: l.CreatedAt, ID: l.Id, RequestID: l.RequestId}] {
+			continue
+		}
+		if task.invalid {
+			if matchesCost(f, l) {
+				missing++
+			}
 			continue
 		}
 		if err = s.charge(prices, f, *task, groups); err != nil {
@@ -337,6 +407,9 @@ func computeCostSegment(ctx context.Context, s *costSnapshot, f costFilter, afte
 		}
 	}
 	rows := make([]costRow, 0, len(groups))
+	if missing > 0 {
+		rows = append(rows, costRow{costTotals: costTotals{Incomplete: missing, Warnings: missing}})
+	}
 	for key, t := range groups {
 		rows = append(rows, costRow{key, *t})
 	}

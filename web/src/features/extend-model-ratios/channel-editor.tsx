@@ -96,14 +96,38 @@ export function ChannelEditor(props: {
   editable: boolean
   onClose: () => void
 }) {
-  const { t } = useTranslation()
-  const client = useQueryClient()
   const history = useQuery({
     queryKey: ['model-ratios', props.owner, 'history', props.target],
     queryFn: () => ratios<ChannelHistory>('/channel/history', props.target),
     refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     gcTime: 0,
   })
+  if (history.isPending) return <LoadingState />
+  if (history.isError) {
+    return <ErrorState onRetry={() => void history.refetch()} />
+  }
+  return (
+    <ChannelForm
+      key={history.dataUpdatedAt}
+      {...props}
+      data={history.data}
+      fetching={history.isFetching}
+      reload={() => void history.refetch()}
+    />
+  )
+}
+function ChannelForm(
+  props: React.ComponentProps<typeof ChannelEditor> & {
+    data: ChannelHistory
+    fetching: boolean
+    reload: () => void
+  }
+) {
+  const { t } = useTranslation()
+  const client = useQueryClient()
+  const { data } = props
+  const [discard, setDiscard] = useState(false)
   const [confirmation, setConfirmation] = useState<{
     command: CostCommand
     change: Change
@@ -112,7 +136,7 @@ export function ChannelEditor(props: {
     resolver: zodResolver(schema),
     defaultValues: {
       action: 'set',
-      ratio: ratioText(props.row.ratio ?? 1),
+      ratio: ratioText(data.ratio),
       effective: '',
       end: '',
       remark: '',
@@ -145,12 +169,8 @@ export function ChannelEditor(props: {
       props.onClose()
     },
   })
-  if (history.isPending) return <LoadingState />
-  if (history.isError) {
-    return <ErrorState onRetry={() => void history.refetch()} />
-  }
-  const data = history.data
-  const errors = form.formState.errors
+
+  const { errors, isDirty } = form.formState
   const submit = form.handleSubmit((values) => {
     save.mutate({
       preview: true,
@@ -170,11 +190,11 @@ export function ChannelEditor(props: {
     <div className={sideDrawerFormClassName()}>
       <SideDrawerSection>
         <p>
-          {t('Current multiplier')} · {ratioText(props.row.ratio)}{' '}
+          {t('Current multiplier')} · {ratioText(data.ratio)}{' '}
           {props.target.model_name && (
             <>
               {' '}
-              / {t('Channel multiplier')} · {ratioText(props.row.uniform_ratio)}
+              / {t('Channel multiplier')} · {ratioText(data.uniform_ratio)}
             </>
           )}
         </p>
@@ -231,19 +251,16 @@ export function ChannelEditor(props: {
               {t('Remark')}
               <Input maxLength={255} {...form.register('remark')} />
             </label>
-            <Button
-              type='submit'
-              disabled={save.isPending || history.isFetching}
-            >
+            <Button type='submit' disabled={save.isPending || props.fetching}>
               {t('Preview')}
             </Button>
             <Button
               type='button'
               variant='outline'
-              disabled={save.isPending || history.isFetching}
+              disabled={save.isPending || props.fetching}
               onClick={() => {
-                save.reset()
-                void history.refetch()
+                if (isDirty) setDiscard(true)
+                else props.reload()
               }}
             >
               {t('Reload')}
@@ -274,6 +291,19 @@ export function ChannelEditor(props: {
           </article>
         ))}
       </SideDrawerSection>
+      {discard && (
+        <ConfirmDialog
+          open
+          title={t('Unsaved changes')}
+          desc={t('Discard unsaved changes?')}
+          confirmText={t('Reload')}
+          onOpenChange={setDiscard}
+          handleConfirm={() => {
+            setDiscard(false)
+            props.reload()
+          }}
+        />
+      )}
       {confirmation && (
         <ConfirmDialog
           open

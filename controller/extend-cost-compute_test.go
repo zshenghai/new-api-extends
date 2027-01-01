@@ -55,6 +55,7 @@ func TestCostComputeDatabaseMatrix(t *testing.T) {
 			require.NoError(t, model.LOG_DB.Raw(versionSQL).Scan(&version).Error)
 			t.Logf("log database %s %s", tc.kind, version)
 			verifyCostCharges(t)
+			verifyFinalSettlement(t)
 		})
 	}
 }
@@ -145,6 +146,7 @@ func verifyCostCharges(t *testing.T) {
 	assert.Equal(t, "100", r.List.String())
 	assert.Equal(t, "80", r.Actual.String())
 	assert.Equal(t, "60", r.Cost.String())
+	assert.Equal(t, "20", r.Actual.Sub(r.Cost).String())
 	assert.Equal(t, midnight, r.EndsAt)
 	f.Start, f.End = midnight, midnight+86399
 	f.TokenID = 0
@@ -209,8 +211,10 @@ func verifyCostCharges(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, "30", rows[0].Actual.String())
 	assert.Equal(t, 1, rows[0].Warnings)
-	_, _, _, err = computeCostSegment(ctx, &s, costFilter{UserID: 3, Start: day, End: midnight - 1}, model.CostCursor{}, 100)
-	require.ErrorContains(t, err, "unattributed task settlement")
+	missing, _, _, err := computeCostSegment(ctx, &s, costFilter{UserID: 3, Start: day, End: midnight - 1}, model.CostCursor{}, 100)
+	require.NoError(t, err)
+	require.Len(t, missing, 1)
+	assert.Equal(t, 1, missing[0].Incomplete)
 	changed, err := newCostSnapshot(ctx)
 	require.NoError(t, err)
 	f.Model = "fixed"

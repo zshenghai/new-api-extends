@@ -33,7 +33,9 @@ function ratios(entry: string, admin = false) {
     username: 'test',
     role: admin ? 10 : 1,
     permissions: {
-      admin_permissions: admin ? { model_ratios: { read: true } } : {},
+      admin_permissions: admin
+        ? { purchase_ratios: { read: true }, model_ratios: { read: true } }
+        : {},
     },
   })
   const root = createRootRoute()
@@ -140,3 +142,36 @@ it('preserves server pagination while viewing a channel, then resets it on scope
   expect(await screen.findByText('No results found')).toBeVisible()
   expect(screen.getByRole('button', { name: 'Go to next page' })).toBeDisabled()
 })
+
+it.each([false, true])(
+  'distinguishes preview, active and missing prices when enabled=%s',
+  async (enabled) => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          enabled,
+          total: 3,
+          items: [
+            {
+              model_name: 'priced',
+              ratio: 0.68,
+              legacy_routes: [
+                { group: 'a', ratio: 0.84 },
+                { group: 'b', ratio: 0.68 },
+              ],
+            },
+            { model_name: 'offline', available: false },
+            { model_name: 'unpriced', available: true, has_base_price: false },
+          ],
+        },
+      },
+    })
+    ratios('/model-ratios?view=user&user_id=16', true)
+    expect(await screen.findByText('Unavailable')).toBeVisible()
+    expect(screen.getByText('Not configured')).toBeVisible()
+    expect(screen.getByText('0.68')).toBeVisible()
+    expect(Boolean(screen.queryByText('a · 0.84'))).toBe(!enabled)
+    expect(Boolean(screen.queryByText('b · 0.68'))).toBe(!enabled)
+  }
+)
