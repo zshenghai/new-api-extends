@@ -248,6 +248,11 @@ func TestServeTaskPluginProtocolDisconnectDuringTerminalSettlementStopsOnlyObser
 	previousMemoryCache := common.MemoryCacheEnabled
 	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	pool, err := database.DB()
+	require.NoError(t, err)
+	// SQLite creates a separate :memory: database for each connection.
+	pool.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, pool.Close()) })
 	require.NoError(t, database.AutoMigrate(&model.Channel{}, &model.Task{}))
 	model.DB = database
 	common.MemoryCacheEnabled = false

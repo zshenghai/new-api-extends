@@ -73,6 +73,7 @@ func TestAccessAndPanicLogsFollowLogRotation(t *testing.T) {
 	})
 
 	logger.SetupLogger()
+	t.Cleanup(func() { assert.NoError(t, logger.CloseLogFile()) })
 	router := gin.New()
 	router.Use(PanicRecover())
 	SetUpLogger(router)
