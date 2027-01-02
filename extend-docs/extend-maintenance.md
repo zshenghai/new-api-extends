@@ -84,12 +84,23 @@ git switch -c feat/daily-reports
 3. 逐个暂存已解决文件，检查 `git diff --cached --check`，有合并现场时用 `git merge --continue`。放弃未完成的合并可用 `git merge --abort`。语言资源按键核对并执行前端同步。自动合并的计费和路由也需要复验。
 4. 确认 `git merge-base --is-ancestor <目标标签> HEAD` 成功，核对 `git diff --name-status <目标标签> HEAD` 与原接入清单。更新受影响的维护记录，然后按下节收尾。
 
+### 管理台路由保护验收
+
+新增、改名、迁移或删除管理台页面路由，调整宿主保留路径或插件保留键，以及每次上游升级时，均须执行以下检查。仅改前端路由也适用。
+
+1. 核对实际 URL 的首段（包括 `web/src/routes/_authenticated/` 下的页面），确保 [宿主保留路径](../pkg/jsplugin/host.go) 的 `reservedRouteNamespaces` 覆盖该入口，[插件保留键](../pluginkit/host.go) 的 `newAPIReservedKeys` 同步包含不带前导斜杠的名称并保持排序。改名或删除时先核对旧路径、重定向及共用前缀，仍在使用的入口必须保留保护。
+2. 在包含前端源码的仓库根目录，按[本地基线](#本地基线)隔离环境后运行两项测试。记录命令和两个测试各自的结果。任一失败、跳过或未执行均不得通过验收或合并发布。
+
+```powershell
+go test ./pkg/jsplugin ./router -run '^(TestReservedRouteNamespacesCoverConsolePages|TestNewAPIReservedKeysMatchHostRoutes)$' -count=1 -v
+```
+
 ### 验证、合并和清理
 
 用户授权完成并推送时，Codex 负责执行到远端核验和清理。只要求分析、预演或本地修改时按指定范围停止。合入代码不包含打标签、发布镜像、部署或启用功能。
 
 1. 在临时分支提交本次改动。执行 `git fetch --no-tags origin`。若 `git merge-base --is-ancestor origin/midcloud HEAD` 失败，先在临时分支合入最新主线，解决冲突后重新验证。记录验证过的提交号。
-2. 按改动范围执行 [AGENTS.md](../AGENTS.md) 和[本地基线](#本地基线)中的测试。升级至少验证前后端构建、相关回归及受影响的独立模块。涉及数据库或计费时执行对应矩阵，记录版本、命令、结果和缺口。仅改文档和脚本时检查链接、脚本语法和隔离演练。推送主线前检查适用的 CI 触发条件，不能将 PR 专用检查视为已执行。
+2. 按改动范围执行 [AGENTS.md](../AGENTS.md) 和[本地基线](#本地基线)中的测试。管理台路由、插件保留项变更及上游升级须完成[管理台路由保护验收](#管理台路由保护验收)。升级至少验证前后端构建、相关回归及受影响的独立模块。涉及数据库或计费时执行对应矩阵，记录版本、命令、结果和缺口。仅改文档和脚本时检查链接、脚本语法和隔离演练。推送主线前检查适用的 CI 触发条件，不能将 PR 专用检查视为已执行。
 3. 核对未提交改动。下例在已验证的临时分支上执行。核对分支名和提交号，确保本地主线没有额外提交。主线只快进到已测提交，远端并发更新导致推送被拒时保留分支，重新同步、合并和验证，禁止强推主线。
 
 ```bash
